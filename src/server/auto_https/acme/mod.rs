@@ -1,12 +1,10 @@
 use super::*;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use openssl::ec::{EcGroup, EcKey};
-use openssl::hash::MessageDigest;
-use openssl::nid::Nid;
-use openssl::pkey::{PKey, Private};
-use openssl::x509::extension::SubjectAlternativeName;
-use openssl::x509::{X509NameBuilder, X509ReqBuilder};
+use p256::SecretKey;
+use p256::elliptic_curve::Generate;
+use p256::pkcs8::{EncodePrivateKey, LineEnding};
+use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, SanType};
 use serde_json::{Value, json};
 
 mod dns;
@@ -71,7 +69,8 @@ pub(in crate::server) async fn obtain_certificate(
     }
     if order_status != "valid" {
         let leaf_key = generate_leaf_key()?;
-        let csr = generate_csr(&leaf_key, &order.domains)?;
+        let request_key = rcgen_key_pair(&leaf_key)?;
+        let csr = generate_csr(&request_key, &order.domains)?;
         let body = session
             .post_signed(
                 order_body["finalize"]
@@ -98,7 +97,10 @@ pub(in crate::server) async fn obtain_certificate(
         write_acme_certificate(
             &order.paths,
             &certificate.body,
-            &leaf_key.private_key_to_pem_pkcs8().map_err(openssl_error)?,
+            leaf_key
+                .to_pkcs8_pem(LineEnding::LF)
+                .map_err(crypto_error)?
+                .as_bytes(),
         )?;
     } else {
         return Err(invalid_data(
@@ -484,16 +486,18 @@ async fn cleanup_dns_records(hook: &Path, records: &[Dns01Challenge], logger: Op
     }
 }
 
-fn generate_leaf_key() -> io::Result<PKey<Private>> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).map_err(openssl_error)?;
-    let key = EcKey::generate(&group).map_err(openssl_error)?;
-    PKey::from_ec_key(key).map_err(openssl_error)
+fn generate_leaf_key() -> io::Result<SecretKey> {
+    Ok(SecretKey::generate())
 }
 
-fn generate_csr(key: &PKey<Private>, domains: &[String]) -> io::Result<Vec<u8>> {
-    let mut builder = X509ReqBuilder::new().map_err(openssl_error)?;
-    builder.set_pubkey(key).map_err(openssl_error)?;
-    let mut subject = X509NameBuilder::new().map_err(openssl_error)?;
+fn rcgen_key_pair(key: &SecretKey) -> io::Result<KeyPair> {
+    let pkcs8 = key.to_pkcs8_der().map_err(crypto_error)?;
+    KeyPair::try_from(pkcs8.as_bytes()).map_err(crypto_error)
+}
+
+fn generate_csr(key: &KeyPair, domains: &[String]) -> io::Result<Vec<u8>> {
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
     let common_name = domains
         .first()
         .map(String::as_str)
@@ -501,26 +505,23 @@ fn generate_csr(key: &PKey<Private>, domains: &[String]) -> io::Result<Vec<u8>> 
         .chars()
         .take(64)
         .collect::<String>();
-    subject
-        .append_entry_by_nid(Nid::COMMONNAME, &common_name)
-        .map_err(openssl_error)?;
-    let subject = subject.build();
-    builder.set_subject_name(&subject).map_err(openssl_error)?;
-    let mut san = SubjectAlternativeName::new();
-    for domain in domains {
-        san.dns(domain);
-    }
-    let extension = {
-        let context = builder.x509v3_context(None);
-        san.build(&context).map_err(openssl_error)?
-    };
-    let mut extensions = openssl::stack::Stack::new().map_err(openssl_error)?;
-    extensions.push(extension).map_err(openssl_error)?;
-    builder.add_extensions(&extensions).map_err(openssl_error)?;
-    builder
-        .sign(key, MessageDigest::sha256())
-        .map_err(openssl_error)?;
-    builder.build().to_der().map_err(openssl_error)
+    params
+        .distinguished_name
+        .push(DnType::CommonName, common_name);
+    params.subject_alt_names = domains
+        .iter()
+        .map(|domain| {
+            domain
+                .clone()
+                .try_into()
+                .map(SanType::DnsName)
+                .map_err(crypto_error)
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    params
+        .serialize_request(key)
+        .map(|request| request.der().to_vec())
+        .map_err(rcgen_error)
 }
 
 fn certificate_dir(paths: &CertificatePaths) -> PathBuf {
@@ -594,7 +595,11 @@ impl ResponseBodyText for AcmeHttpResponse {
     }
 }
 
-fn openssl_error(error: openssl::error::ErrorStack) -> io::Error {
+fn crypto_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+fn rcgen_error(error: rcgen::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 

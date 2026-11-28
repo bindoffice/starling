@@ -1,16 +1,11 @@
 use super::*;
-use openssl::asn1::Asn1Time;
-use openssl::bn::{BigNum, MsbOption};
-use openssl::ec::{EcGroup, EcKey};
-use openssl::hash::MessageDigest;
-use openssl::nid::Nid;
-use openssl::pkey::PKey;
-use openssl::x509::extension::{
-    BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAlternativeName,
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose, PublicKeyData,
 };
-use openssl::x509::{X509, X509NameBuilder};
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
+use time::{Duration as TimeDuration, OffsetDateTime};
 use x509_parser::prelude::FromDer;
 
 mod fs;
@@ -19,6 +14,18 @@ use fs::{atomic_write, restrict_directory};
 
 const CERT_LIFETIME_DAYS: u32 = 90;
 const CA_LIFETIME_DAYS: u32 = 3650;
+
+struct LocalCa {
+    certificate_der: Vec<u8>,
+    key: KeyPair,
+}
+
+impl LocalCa {
+    fn issuer(&self) -> io::Result<Issuer<'_, &KeyPair>> {
+        Issuer::from_ca_cert_der(&self.certificate_der.as_slice().into(), &self.key)
+            .map_err(rcgen_error)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::server) enum CertificateSource {
@@ -137,73 +144,15 @@ fn generate_local_certificate(
 ) -> io::Result<()> {
     std::fs::create_dir_all(cert_dir.join("certs"))?;
     restrict_directory(cert_dir)?;
-    let (ca_cert, ca_key) = load_or_create_local_ca(cert_dir)?;
-    let leaf_key = generate_ec_key()?;
-    let mut builder = X509::builder().map_err(openssl_error)?;
-    builder.set_version(2).map_err(openssl_error)?;
-    let serial = random_serial()?;
-    builder.set_serial_number(&serial).map_err(openssl_error)?;
-    let subject = certificate_subject(names)?;
-    builder.set_subject_name(&subject).map_err(openssl_error)?;
-    builder
-        .set_issuer_name(ca_cert.subject_name())
-        .map_err(openssl_error)?;
-    builder.set_pubkey(&leaf_key).map_err(openssl_error)?;
-    let not_before = Asn1Time::days_from_now(0).map_err(openssl_error)?;
-    let not_after = Asn1Time::days_from_now(CERT_LIFETIME_DAYS).map_err(openssl_error)?;
-    builder.set_not_before(&not_before).map_err(openssl_error)?;
-    builder.set_not_after(&not_after).map_err(openssl_error)?;
+    let ca = load_or_create_local_ca(cert_dir)?;
+    let leaf_key = generate_key_pair()?;
+    let issuer = ca.issuer()?;
+    let certificate = leaf_params(names)?
+        .signed_by(&leaf_key, &issuer)
+        .map_err(rcgen_error)?;
 
-    let subject_alt_name = {
-        let context = builder.x509v3_context(Some(&ca_cert), None);
-        subject_alt_name(names)?
-            .build(&context)
-            .map_err(openssl_error)?
-    };
-    builder
-        .append_extension(
-            BasicConstraints::new()
-                .critical()
-                .build()
-                .map_err(openssl_error)?,
-        )
-        .map_err(openssl_error)?;
-    builder
-        .append_extension(
-            KeyUsage::new()
-                .critical()
-                .digital_signature()
-                .key_encipherment()
-                .build()
-                .map_err(openssl_error)?,
-        )
-        .map_err(openssl_error)?;
-    builder
-        .append_extension(
-            ExtendedKeyUsage::new()
-                .server_auth()
-                .build()
-                .map_err(openssl_error)?,
-        )
-        .map_err(openssl_error)?;
-    builder
-        .append_extension(subject_alt_name)
-        .map_err(openssl_error)?;
-    builder
-        .sign(&ca_key, MessageDigest::sha256())
-        .map_err(openssl_error)?;
-    let certificate = builder.build();
-
-    atomic_write(
-        &paths.cert,
-        &certificate.to_pem().map_err(openssl_error)?,
-        0o644,
-    )?;
-    atomic_write(
-        &paths.key,
-        &leaf_key.private_key_to_pem_pkcs8().map_err(openssl_error)?,
-        0o600,
-    )?;
+    atomic_write(&paths.cert, certificate.pem().as_bytes(), 0o644)?;
+    atomic_write(&paths.key, leaf_key.serialize_pem().as_bytes(), 0o600)?;
     atomic_write(
         &paths.source_path(),
         CertificateSource::LocalCa.as_str().as_bytes(),
@@ -212,126 +161,98 @@ fn generate_local_certificate(
     Ok(())
 }
 
-fn load_or_create_local_ca(cert_dir: &Path) -> io::Result<(X509, PKey<openssl::pkey::Private>)> {
+fn load_or_create_local_ca(cert_dir: &Path) -> io::Result<LocalCa> {
     let cert_path = cert_dir.join("local-ca.crt");
     let key_path = cert_dir.join("local-ca.key");
     if let Some(pair) = load_local_ca(cert_dir) {
         return Ok(pair);
     }
 
-    let key = generate_ec_key()?;
-    let mut builder = X509::builder().map_err(openssl_error)?;
-    builder.set_version(2).map_err(openssl_error)?;
-    let serial = random_serial()?;
-    builder.set_serial_number(&serial).map_err(openssl_error)?;
-    let mut subject = X509NameBuilder::new().map_err(openssl_error)?;
-    subject
-        .append_entry_by_nid(Nid::COMMONNAME, "Starling Local CA")
-        .map_err(openssl_error)?;
-    subject
-        .append_entry_by_nid(Nid::ORGANIZATIONNAME, "Starling Development")
-        .map_err(openssl_error)?;
-    let subject = subject.build();
-    builder.set_subject_name(&subject).map_err(openssl_error)?;
-    builder.set_issuer_name(&subject).map_err(openssl_error)?;
-    builder.set_pubkey(&key).map_err(openssl_error)?;
-    let not_before = Asn1Time::days_from_now(0).map_err(openssl_error)?;
-    let not_after = Asn1Time::days_from_now(CA_LIFETIME_DAYS).map_err(openssl_error)?;
-    builder.set_not_before(&not_before).map_err(openssl_error)?;
-    builder.set_not_after(&not_after).map_err(openssl_error)?;
-    builder
-        .append_extension(
-            BasicConstraints::new()
-                .critical()
-                .ca()
-                .build()
-                .map_err(openssl_error)?,
-        )
-        .map_err(openssl_error)?;
-    builder
-        .append_extension(
-            KeyUsage::new()
-                .critical()
-                .key_cert_sign()
-                .crl_sign()
-                .digital_signature()
-                .build()
-                .map_err(openssl_error)?,
-        )
-        .map_err(openssl_error)?;
-    builder
-        .sign(&key, MessageDigest::sha256())
-        .map_err(openssl_error)?;
-    let certificate = builder.build();
-    atomic_write(
-        &cert_path,
-        &certificate.to_pem().map_err(openssl_error)?,
-        0o644,
-    )?;
-    atomic_write(
-        &key_path,
-        &key.private_key_to_pem_pkcs8().map_err(openssl_error)?,
-        0o600,
-    )?;
-    Ok((certificate, key))
+    let key = generate_key_pair()?;
+    let certificate = local_ca_params().self_signed(&key).map_err(rcgen_error)?;
+    atomic_write(&cert_path, certificate.pem().as_bytes(), 0o644)?;
+    atomic_write(&key_path, key.serialize_pem().as_bytes(), 0o600)?;
+    Ok(LocalCa {
+        certificate_der: certificate.der().to_vec(),
+        key,
+    })
 }
 
-fn load_local_ca(cert_dir: &Path) -> Option<(X509, PKey<openssl::pkey::Private>)> {
-    let cert_pem = std::fs::read(cert_dir.join("local-ca.crt")).ok()?;
-    let key_pem = std::fs::read(cert_dir.join("local-ca.key")).ok()?;
-    let cert = X509::from_pem(&cert_pem).ok()?;
-    let key = PKey::private_key_from_pem(&key_pem).ok()?;
-    if cert
-        .public_key()
-        .ok()
-        .is_some_and(|public| public.public_eq(&key))
+fn load_local_ca(cert_dir: &Path) -> Option<LocalCa> {
+    let certificate_der = read_certificate_der(&cert_dir.join("local-ca.crt"))?;
+    let key_pem = std::fs::read_to_string(cert_dir.join("local-ca.key")).ok()?;
+    let key = KeyPair::from_pem(&key_pem).ok()?;
+    let (_, certificate) =
+        x509_parser::certificate::X509Certificate::from_der(&certificate_der).ok()?;
+    let basic_constraints = certificate.basic_constraints().ok().flatten()?;
+    if !basic_constraints.value.ca
+        || certificate.tbs_certificate.subject.as_raw()
+            != certificate.tbs_certificate.issuer.as_raw()
+        || certificate.verify_signature(None).is_err()
+        || certificate.tbs_certificate.subject_pki.raw != key.subject_public_key_info().as_slice()
+        || !certificate_is_current(&certificate)
     {
-        Some((cert, key))
-    } else {
-        None
+        return None;
     }
+    Some(LocalCa {
+        certificate_der,
+        key,
+    })
 }
 
-fn certificate_subject(names: &[String]) -> io::Result<openssl::x509::X509Name> {
-    let mut subject = X509NameBuilder::new().map_err(openssl_error)?;
-    let common_name = names
+fn local_ca_params() -> CertificateParams {
+    let now = OffsetDateTime::now_utc();
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "Starling Local CA");
+    params
+        .distinguished_name
+        .push(DnType::OrganizationName, "Starling Development");
+    params.not_before = now;
+    params.not_after = now + TimeDuration::days(i64::from(CA_LIFETIME_DAYS));
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::CrlSign,
+        KeyUsagePurpose::DigitalSignature,
+    ];
+    params
+}
+
+fn leaf_params(names: &[String]) -> io::Result<CertificateParams> {
+    let now = OffsetDateTime::now_utc();
+    let mut params = CertificateParams::new(names.to_vec()).map_err(rcgen_error)?;
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, common_name(names));
+    params.not_before = now;
+    params.not_after = now + TimeDuration::days(i64::from(CERT_LIFETIME_DAYS));
+    params.is_ca = IsCa::ExplicitNoCa;
+    params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyEncipherment,
+    ];
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    params.use_authority_key_identifier_extension = true;
+    Ok(params)
+}
+
+fn common_name(names: &[String]) -> String {
+    names
         .first()
         .map(String::as_str)
         .unwrap_or("localhost")
         .trim_start_matches("*.")
         .chars()
         .take(64)
-        .collect::<String>();
-    subject
-        .append_entry_by_nid(Nid::COMMONNAME, &common_name)
-        .map_err(openssl_error)?;
-    Ok(subject.build())
+        .collect()
 }
 
-fn subject_alt_name(names: &[String]) -> io::Result<SubjectAlternativeName> {
-    let mut san = SubjectAlternativeName::new();
-    for name in names {
-        if name.parse::<IpAddr>().is_ok() {
-            san.ip(name);
-        } else {
-            san.dns(name);
-        }
-    }
-    Ok(san)
-}
-
-fn generate_ec_key() -> io::Result<PKey<openssl::pkey::Private>> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).map_err(openssl_error)?;
-    let key = EcKey::generate(&group).map_err(openssl_error)?;
-    PKey::from_ec_key(key).map_err(openssl_error)
-}
-
-fn random_serial() -> io::Result<openssl::asn1::Asn1Integer> {
-    let mut serial = BigNum::new().map_err(openssl_error)?;
-    serial
-        .rand(128, MsbOption::MAYBE_ZERO, false)
-        .map_err(openssl_error)?;
-    serial.to_asn1_integer().map_err(openssl_error)
+fn generate_key_pair() -> io::Result<KeyPair> {
+    KeyPair::generate().map_err(rcgen_error)
 }
 
 pub(in crate::server) fn certificate_is_fresh(
@@ -339,13 +260,7 @@ pub(in crate::server) fn certificate_is_fresh(
     names: &[String],
     renew_before: Duration,
 ) -> bool {
-    let Ok(pem) = std::fs::read(cert_path) else {
-        return false;
-    };
-    let Ok(cert) = X509::from_pem(&pem) else {
-        return false;
-    };
-    let Ok(der) = cert.to_der() else {
+    let Some(der) = read_certificate_der(cert_path) else {
         return false;
     };
     let Ok((_, parsed)) = x509_parser::certificate::X509Certificate::from_der(&der) else {
@@ -389,21 +304,40 @@ pub(in crate::server) fn certificate_is_fresh(
 }
 
 fn certificate_matches_private_key(cert_path: &Path, key_path: &Path) -> bool {
-    let Ok(cert_pem) = std::fs::read(cert_path) else {
+    let Some(certificate_der) = read_certificate_der(cert_path) else {
         return false;
     };
-    let Ok(key_pem) = std::fs::read(key_path) else {
+    let Ok(key_pem) = std::fs::read_to_string(key_path) else {
         return false;
     };
-    let Ok(cert) = X509::from_pem(&cert_pem) else {
+    let Ok(key) = KeyPair::from_pem(&key_pem) else {
         return false;
     };
-    let Ok(key) = PKey::private_key_from_pem(&key_pem) else {
+    let Ok((_, certificate)) =
+        x509_parser::certificate::X509Certificate::from_der(&certificate_der)
+    else {
         return false;
     };
-    cert.public_key()
+    certificate.tbs_certificate.subject_pki.raw == key.subject_public_key_info().as_slice()
+}
+
+fn certificate_is_current(certificate: &x509_parser::certificate::X509Certificate<'_>) -> bool {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let not_before = certificate.validity().not_before.timestamp();
+    let not_after = certificate.validity().not_after.timestamp();
+    not_before <= now + 300 && not_after > now
+}
+
+fn read_certificate_der(path: &Path) -> Option<Vec<u8>> {
+    let pem = std::fs::read(path).ok()?;
+    let mut reader = std::io::BufReader::new(pem.as_slice());
+    rustls_pemfile::certs(&mut reader)
+        .next()?
         .ok()
-        .is_some_and(|public| public.public_eq(&key))
+        .map(|certificate| certificate.as_ref().to_vec())
 }
 
 pub(in crate::server) fn write_acme_certificate(
@@ -424,7 +358,7 @@ pub(in crate::server) fn write_acme_certificate(
     Ok(())
 }
 
-fn openssl_error(error: openssl::error::ErrorStack) -> io::Error {
+fn rcgen_error(error: rcgen::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 

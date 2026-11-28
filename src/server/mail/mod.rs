@@ -206,6 +206,7 @@ fn build_mail_tls_config(server: &MailServer) -> io::Result<Arc<MailTlsRuntimeCo
         server.tls.client_certificate.as_deref(),
         server.tls.trusted_certificate.as_deref(),
         server.tls.crl.as_deref(),
+        &provider,
     )?;
     Ok(Arc::new(MailTlsRuntimeConfig {
         server: Arc::new(config),

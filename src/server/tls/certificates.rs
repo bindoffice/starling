@@ -1,4 +1,5 @@
 use super::*;
+use pkcs8::der::pem::PemLabel;
 
 pub(in crate::server) fn load_certificate_paths(
     certificate_path: Option<&Path>,
@@ -78,16 +79,26 @@ pub(in crate::server) fn load_private_key(
     {
         return Ok(key);
     }
+    let pem = std::str::from_utf8(&pem).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("no usable PEM private key in {}: {error}", path.display()),
+        )
+    })?;
     for password in passwords {
-        if let Ok(key) = openssl::pkey::PKey::private_key_from_pem_passphrase(&pem, password) {
-            let der = key.private_key_to_pkcs8().map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("cannot decode private key {}: {err}", path.display()),
-                )
-            })?;
+        let Ok((label, document)) = pkcs8::SecretDocument::from_pem(pem) else {
+            continue;
+        };
+        if pkcs8::EncryptedPrivateKeyInfoRef::validate_pem_label(label).is_err() {
+            continue;
+        }
+        if let Ok(encrypted) = pkcs8::EncryptedPrivateKeyInfoRef::try_from(document.as_bytes())
+            && let Ok(decrypted) = encrypted.decrypt(password)
+        {
             return Ok(PrivateKeyDer::Pkcs8(
-                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(der),
+                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(
+                    decrypted.as_bytes().to_vec(),
+                ),
             ));
         }
     }

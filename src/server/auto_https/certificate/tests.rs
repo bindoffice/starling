@@ -91,17 +91,32 @@ fn recreates_local_leaf_when_the_private_key_does_not_match() {
     ));
     let names = vec!["localhost".to_string()];
     let paths = ensure_local_certificate(&directory, &names, Duration::from_secs(1)).unwrap();
-    std::fs::write(
-        &paths.key,
-        generate_ec_key()
-            .unwrap()
-            .private_key_to_pem_pkcs8()
-            .unwrap(),
-    )
-    .unwrap();
+    std::fs::write(&paths.key, generate_key_pair().unwrap().serialize_pem()).unwrap();
     assert!(!paths.is_usable(&names, Duration::from_secs(1)));
 
     let paths = ensure_local_certificate(&directory, &names, Duration::from_secs(1)).unwrap();
+    assert!(paths.is_usable(&names, Duration::from_secs(1)));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn recreates_local_ca_when_it_does_not_match_its_private_key() {
+    let directory = std::env::temp_dir().join(format!(
+        "starling-auto-https-ca-mismatch-{}-{}",
+        std::process::id(),
+        AUTO_HTTPS_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let names = vec!["localhost".to_string()];
+    let paths = ensure_local_certificate(&directory, &names, Duration::from_secs(1)).unwrap();
+    let original_certificate = std::fs::read(&paths.cert).unwrap();
+    std::fs::write(
+        directory.join("local-ca.key"),
+        generate_key_pair().unwrap().serialize_pem(),
+    )
+    .unwrap();
+
+    let paths = ensure_local_certificate(&directory, &names, Duration::from_secs(1)).unwrap();
+    assert_ne!(original_certificate, std::fs::read(&paths.cert).unwrap());
     assert!(paths.is_usable(&names, Duration::from_secs(1)));
     let _ = std::fs::remove_dir_all(directory);
 }

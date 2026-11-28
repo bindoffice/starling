@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::net::{TcpListener, TcpStream};
+use x509_parser::prelude::FromDer;
 
 #[derive(Default)]
 struct FakeAcmeServer {
@@ -45,6 +46,47 @@ fn constructs_dns01_record_names_and_values() {
         Dns01Challenge::from_authorization("example.com", false, "other-token.thumbprint").unwrap();
     assert_eq!(second.record_name, challenge.record_name);
     assert_ne!(second.record_value, challenge.record_value);
+}
+
+#[test]
+fn generates_signed_p256_csr_with_dns_subject_alt_names() {
+    let leaf_key = generate_leaf_key().unwrap();
+    let request_key = rcgen_key_pair(&leaf_key).unwrap();
+    let domains = vec!["example.com".to_string(), "*.example.com".to_string()];
+    let der = generate_csr(&request_key, &domains).unwrap();
+    let (_, request) =
+        x509_parser::certification_request::X509CertificationRequest::from_der(&der).unwrap();
+    request.verify_signature().unwrap();
+    assert_eq!(
+        request
+            .certification_request_info
+            .subject
+            .iter_common_name()
+            .next()
+            .and_then(|name| name.as_str().ok()),
+        Some("example.com")
+    );
+    let dns_names = request
+        .requested_extensions()
+        .into_iter()
+        .flatten()
+        .find_map(|extension| {
+            let x509_parser::extensions::ParsedExtension::SubjectAlternativeName(san) = extension
+            else {
+                return None;
+            };
+            Some(
+                san.general_names
+                    .iter()
+                    .filter_map(|name| match name {
+                        x509_parser::extensions::GeneralName::DNSName(name) => Some(*name),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .unwrap();
+    assert_eq!(dns_names, domains);
 }
 
 #[cfg(unix)]

@@ -3,10 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use openssl::x509::X509;
+use x509_cert::Certificate;
+use x509_cert::der::{Decode, Encode};
 
 use super::cache::OcspCache;
-use super::certificate::{CertificateIdentity, load_trusted_certificates};
+use super::certificate::{
+    CertificateIdentity, certificate_error, is_self_issued, load_trusted_certificates,
+};
 use super::{request, url};
 use crate::config::{ClientCertificateVerify, OcspMode, ResolverConfig};
 use crate::server::resolver::Resolver;
@@ -14,7 +17,7 @@ use crate::server::resolver::Resolver;
 pub(in crate::server) struct ClientOcspVerifier {
     mode: OcspMode,
     responder: Option<url::ResponderUrl>,
-    trusted_certificates: Vec<X509>,
+    trusted_certificates: Vec<Certificate>,
     responder_trusted_certificate: Option<PathBuf>,
     resolver: Resolver,
     timeout: Duration,
@@ -76,21 +79,17 @@ impl ClientOcspVerifier {
         }
         let certificates = certificates
             .iter()
-            .map(|certificate| X509::from_der(certificate.as_ref()))
+            .map(|certificate| Certificate::from_der(certificate.as_ref()))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(super::certificate::openssl_error)?;
+            .map_err(certificate_error)?;
         let mut chain = certificates.clone();
         let mut seen = chain
             .iter()
             .map(|certificate| certificate.to_der())
             .collect::<Result<std::collections::HashSet<_>, _>>()
-            .map_err(super::certificate::openssl_error)?;
+            .map_err(certificate_error)?;
         for certificate in self.trusted_certificates.iter().cloned() {
-            if seen.insert(
-                certificate
-                    .to_der()
-                    .map_err(super::certificate::openssl_error)?,
-            ) {
+            if seen.insert(certificate.to_der().map_err(certificate_error)?) {
                 chain.push(certificate);
             }
         }
@@ -99,12 +98,10 @@ impl ClientOcspVerifier {
             if self.mode == OcspMode::Leaf && index > 0 {
                 break;
             }
-            if is_self_issued(&chain[index])? && (index > 0 || chain.len() == 1) {
+            if is_self_issued(&chain[index]) && (index > 0 || chain.len() == 1) {
                 break;
             }
-            let current = chain[index]
-                .to_der()
-                .map_err(super::certificate::openssl_error)?;
+            let current = chain[index].to_der().map_err(certificate_error)?;
             let verification_certificates = certificates
                 .iter()
                 .filter(|certificate| certificate.to_der().ok().as_deref() != Some(&current))
@@ -166,10 +163,6 @@ impl ClientOcspVerifier {
         }
         Ok(())
     }
-}
-
-fn is_self_issued(certificate: &X509) -> io::Result<bool> {
-    Ok(certificate.issued(certificate) == openssl::x509::X509VerifyResult::OK)
 }
 
 #[cfg(test)]

@@ -1,19 +1,18 @@
 use super::*;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use openssl::bn::{BigNum, BigNumContext, BigNumRef};
-use openssl::ec::{EcGroup, EcKey};
-use openssl::ecdsa::EcdsaSig;
-use openssl::hash::{MessageDigest, hash};
-use openssl::nid::Nid;
-use openssl::pkey::{PKey, Private};
-use openssl::sign::Signer;
+use p256::SecretKey;
+use p256::ecdsa::SigningKey;
+use p256::ecdsa::signature::Signer;
+use p256::elliptic_curve::Generate;
+use p256::elliptic_curve::sec1::ToSec1Point;
+use p256::pkcs8::{EncodePrivateKey, LineEnding};
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
 use std::io::Write;
 
 pub(in crate::server) struct AccountKey {
-    key: PKey<Private>,
+    key: SigningKey,
     jwk: Value,
     thumbprint: String,
 }
@@ -23,7 +22,10 @@ impl AccountKey {
         std::fs::create_dir_all(cert_dir)?;
         let path = cert_dir.join("acme-account.key");
         let key = match std::fs::read(&path) {
-            Ok(pem) => PKey::private_key_from_pem(&pem).map_err(openssl_error)?,
+            Ok(pem) => {
+                let pem = std::str::from_utf8(&pem).map_err(crypto_error)?;
+                SecretKey::from_pem(pem).map_err(crypto_error)?
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = generate_key()?;
                 write_private_key(&path, &key)?;
@@ -34,23 +36,23 @@ impl AccountKey {
         Self::from_key(key)
     }
 
-    fn from_key(key: PKey<Private>) -> io::Result<Self> {
-        let ec = key.ec_key().map_err(openssl_error)?;
-        let mut context = BigNumContext::new().map_err(openssl_error)?;
-        let mut x = BigNum::new().map_err(openssl_error)?;
-        let mut y = BigNum::new().map_err(openssl_error)?;
-        ec.public_key()
-            .affine_coordinates(ec.group(), &mut x, &mut y, &mut context)
-            .map_err(openssl_error)?;
-        let x = URL_SAFE_NO_PAD.encode(padded_coordinate(&x)?);
-        let y = URL_SAFE_NO_PAD.encode(padded_coordinate(&y)?);
+    fn from_key(key: SecretKey) -> io::Result<Self> {
+        let point = key.public_key().to_sec1_point(false);
+        let point = point.as_bytes();
+        if point.len() != 65 || point[0] != 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "P-256 public key is not an uncompressed SEC1 point",
+            ));
+        }
+        let x = URL_SAFE_NO_PAD.encode(&point[1..33]);
+        let y = URL_SAFE_NO_PAD.encode(&point[33..65]);
         let jwk = json!({"crv": "P-256", "kty": "EC", "x": x, "y": y});
         let canonical = serde_json::to_vec(&jwk)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let thumbprint = URL_SAFE_NO_PAD
-            .encode(hash(MessageDigest::sha256(), &canonical).map_err(openssl_error)?);
+        let thumbprint = URL_SAFE_NO_PAD.encode(<sha2::Sha256 as sha2::Digest>::digest(&canonical));
         Ok(Self {
-            key,
+            key: SigningKey::from(&key),
             jwk,
             thumbprint,
         })
@@ -83,37 +85,17 @@ impl AccountKey {
     }
 }
 
-fn generate_key() -> io::Result<PKey<Private>> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).map_err(openssl_error)?;
-    let key = EcKey::generate(&group).map_err(openssl_error)?;
-    PKey::from_ec_key(key).map_err(openssl_error)
+fn generate_key() -> io::Result<SecretKey> {
+    Ok(SecretKey::generate())
 }
 
-fn padded_coordinate(value: &BigNumRef) -> io::Result<Vec<u8>> {
-    let bytes = value.to_vec();
-    if bytes.len() > 32 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "EC coordinate is too large",
-        ));
-    }
-    let mut padded = vec![0_u8; 32 - bytes.len()];
-    padded.extend_from_slice(&bytes);
-    Ok(padded)
+fn sign_es256(key: &SigningKey, message: &[u8]) -> io::Result<Vec<u8>> {
+    let signature: p256::ecdsa::Signature = key.try_sign(message).map_err(crypto_error)?;
+    Ok(signature.to_bytes().to_vec())
 }
 
-fn sign_es256(key: &PKey<Private>, message: &[u8]) -> io::Result<Vec<u8>> {
-    let mut signer = Signer::new(MessageDigest::sha256(), key).map_err(openssl_error)?;
-    signer.update(message).map_err(openssl_error)?;
-    let der = signer.sign_to_vec().map_err(openssl_error)?;
-    let signature = EcdsaSig::from_der(&der).map_err(openssl_error)?;
-    let mut bytes = padded_coordinate(signature.r())?;
-    bytes.extend_from_slice(&padded_coordinate(signature.s())?);
-    Ok(bytes)
-}
-
-fn write_private_key(path: &Path, key: &PKey<Private>) -> io::Result<()> {
-    let pem = key.private_key_to_pem_pkcs8().map_err(openssl_error)?;
+fn write_private_key(path: &Path, key: &SecretKey) -> io::Result<()> {
+    let pem = key.to_pkcs8_pem(LineEnding::LF).map_err(crypto_error)?;
     let temporary = path.with_extension(format!(
         "tmp-{}-{}",
         std::process::id(),
@@ -127,20 +109,22 @@ fn write_private_key(path: &Path, key: &PKey<Private>) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&temporary)?;
-    file.write_all(&pem)?;
+    file.write_all(pem.as_bytes())?;
     file.sync_all()?;
     drop(file);
     std::fs::rename(&temporary, path)?;
     Ok(())
 }
 
-fn openssl_error(error: openssl::error::ErrorStack) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error)
+fn crypto_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use p256::ecdsa::Signature;
+    use p256::ecdsa::signature::Verifier;
 
     #[test]
     fn account_key_has_stable_jwk_and_signature_shape() {
@@ -156,8 +140,18 @@ mod tests {
         let jws = first
             .sign_jws(json!({"alg": "ES256", "nonce": "n", "url": "u"}), b"{}")
             .unwrap();
-        let signature = jws["signature"].as_str().unwrap();
-        assert_eq!(URL_SAFE_NO_PAD.decode(signature).unwrap().len(), 64);
+        let protected = jws["protected"].as_str().unwrap();
+        let payload = jws["payload"].as_str().unwrap();
+        let signature = URL_SAFE_NO_PAD
+            .decode(jws["signature"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(signature.len(), 64);
+        let signature = Signature::from_slice(&signature).unwrap();
+        first
+            .key
+            .verifying_key()
+            .verify(format!("{protected}.{payload}").as_bytes(), &signature)
+            .unwrap();
         let _ = std::fs::remove_dir_all(directory);
     }
 }

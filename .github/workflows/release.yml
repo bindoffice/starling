@@ -85,7 +85,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config zlib1g-dev
+          sudo apt-get install -y pkg-config zlib1g-dev
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
@@ -145,29 +145,21 @@ jobs:
               echo "CFLAGS_${target_env}=-mno-outline-atomics"
             fi
           } >>"$GITHUB_ENV"
-      - name: Install Windows build dependencies
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          vcpkg install openssl:x64-windows-static-md
-          $opensslDir = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows-static-md"
-          "OPENSSL_DIR=$opensslDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "OPENSSL_STATIC=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build Linux/macOS release binary
         if: runner.os != 'Windows'
-        run: cargo build --release --locked --features vendored-openssl --target "${{ matrix.target }}"
-      - name: Verify OpenSSL is statically linked
+        run: cargo build --release --locked --target "${{ matrix.target }}"
+      - name: Verify no shared TLS crypto dependencies
         if: runner.os != 'Windows'
         run: |
           binary="target/${{ matrix.target }}/release/starling"
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            shared_openssl="$(readelf -d "$binary" | grep -E 'NEEDED.*lib(ssl|crypto)' || true)"
+            shared_tls_crypto="$(readelf -d "$binary" | grep -E 'NEEDED.*lib(ssl|crypto)' || true)"
           else
-            shared_openssl="$(otool -L "$binary" | grep -E '(^|[[:space:]])[^[:space:]]*lib(ssl|crypto)([.[:space:]]|$)' || true)"
+            shared_tls_crypto="$(otool -L "$binary" | grep -E '(^|[[:space:]])[^[:space:]]*lib(ssl|crypto)([.[:space:]]|$)' || true)"
           fi
-          if [[ -n "$shared_openssl" ]]; then
-            echo "release binary still depends on shared OpenSSL libraries:" >&2
-            echo "$shared_openssl" >&2
+          if [[ -n "$shared_tls_crypto" ]]; then
+            echo "release binary still depends on shared TLS crypto libraries:" >&2
+            echo "$shared_tls_crypto" >&2
             exit 1
           fi
       - name: Verify Linux binary is static

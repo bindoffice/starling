@@ -1,19 +1,23 @@
 use std::io;
 use std::path::Path;
 
-use openssl::hash::MessageDigest;
-use openssl::ocsp::{OcspCertId, OcspRequest};
-use openssl::stack::Stack;
-use openssl::x509::X509;
-use openssl::x509::store::{X509Store, X509StoreBuilder};
+use sha1_oid::{Digest as _, Sha1};
+use sha2::Sha256;
+use x509_cert::der::{Decode, Encode};
+use x509_cert::ext::pkix::name::GeneralName;
+use x509_cert::{Certificate, ext::pkix::AuthorityInfoAccessSyntax};
+use x509_ocsp::builder::OcspRequestBuilder;
+use x509_ocsp::{CertId, Request};
+use x509_verify::VerifyingKey;
 
 use super::*;
 
+const OCSP_ACCESS_METHOD: &str = "1.3.6.1.5.5.7.48.1";
+
 pub(super) struct CertificateIdentity {
-    pub(super) leaf: X509,
-    pub(super) issuer: X509,
-    pub(super) chain: Stack<X509>,
-    pub(super) store: X509Store,
+    pub(super) leaf: Certificate,
+    pub(super) issuer: Certificate,
+    pub(super) signer_certificates: Vec<Certificate>,
     pub(super) verify: bool,
 }
 
@@ -25,15 +29,14 @@ impl CertificateIdentity {
     ) -> io::Result<Option<Self>> {
         let Some(leaf) = certificate_chain
             .first()
-            .map(|certificate| X509::from_der(certificate.as_ref()))
-            .transpose()
-            .map_err(openssl_error)?
+            .map(|certificate| parse_certificate(certificate.as_ref()))
+            .transpose()?
         else {
             return Ok(None);
         };
         let mut chain = Vec::new();
         for certificate in certificate_chain.iter().skip(1) {
-            chain.push(X509::from_der(certificate.as_ref()).map_err(openssl_error)?);
+            chain.push(parse_certificate(certificate.as_ref())?);
         }
         let trusted = trusted_certificate
             .map(load_trusted_certificates)
@@ -43,94 +46,117 @@ impl CertificateIdentity {
     }
 
     pub(super) fn from_parts(
-        leaf: X509,
-        certificates: Vec<X509>,
-        trusted: Vec<X509>,
+        leaf: Certificate,
+        certificates: Vec<Certificate>,
+        trusted: Vec<Certificate>,
         verify: bool,
     ) -> io::Result<Option<Self>> {
-        let mut issuer = None;
-        for candidate in &certificates {
-            if candidate.issued(&leaf) == openssl::x509::X509VerifyResult::OK {
-                issuer = Some(
-                    X509::from_der(&candidate.to_der().map_err(openssl_error)?)
-                        .map_err(openssl_error)?,
-                );
-                break;
-            }
-        }
-        if issuer.is_none() {
-            issuer = trusted
-                .iter()
-                .find(|candidate| candidate.issued(&leaf) == openssl::x509::X509VerifyResult::OK)
-                .cloned();
-        }
+        let issuer = certificates
+            .iter()
+            .chain(&trusted)
+            .find(|candidate| candidate_issued(candidate, &leaf))
+            .cloned();
         let Some(issuer) = issuer else {
             return Ok(None);
         };
 
-        let mut chain = Stack::new().map_err(openssl_error)?;
+        let mut signer_certificates = Vec::new();
         for certificate in certificates {
             // A self-issued root is not an authorized OCSP response signer unless
             // it is also the issuer of the certificate being checked.
-            if certificate.issued(&certificate) != openssl::x509::X509VerifyResult::OK {
-                chain.push(certificate).map_err(openssl_error)?;
+            if !is_self_issued(&certificate) {
+                signer_certificates.push(certificate);
             }
         }
-        // OCSP_TRUSTOTHER treats certificates in this stack as trusted. Include
-        // the issuer, but not the rest of the CA bundle, so unrelated roots
-        // cannot sign a response for this certificate.
-        chain.push(issuer.clone()).map_err(openssl_error)?;
-        let mut store = X509StoreBuilder::new().map_err(openssl_error)?;
-        // OCSP response signers must be the certificate issuer or a responder
-        // delegated by that issuer. Anchoring the store at the issuer prevents
-        // an unrelated trusted root from signing a response for this leaf.
-        store.add_cert(issuer.clone()).map_err(openssl_error)?;
+        signer_certificates.push(issuer.clone());
         Ok(Some(Self {
             leaf,
             issuer,
-            chain,
-            store: store.build(),
+            signer_certificates,
             verify,
         }))
     }
 
     pub(super) fn responder(&self) -> io::Result<Option<String>> {
-        let responders = self.leaf.ocsp_responders().map_err(openssl_error)?;
-        Ok(responders.iter().next().map(ToString::to_string))
+        let Some(access) = self
+            .leaf
+            .tbs_certificate()
+            .get_extension::<AuthorityInfoAccessSyntax>()
+            .map_err(certificate_error)?
+            .map(|(_, access)| access)
+        else {
+            return Ok(None);
+        };
+        let access_method = OCSP_ACCESS_METHOD
+            .parse()
+            .map_err(|_| invalid_data("invalid OCSP access method OID"))?;
+        Ok(access
+            .0
+            .iter()
+            .find(|description| {
+                description.access_method == access_method
+                    && matches!(
+                        &description.access_location,
+                        GeneralName::UniformResourceIdentifier(_)
+                    )
+            })
+            .and_then(|description| match &description.access_location {
+                GeneralName::UniformResourceIdentifier(uri) => Some(uri.as_str().to_string()),
+                _ => None,
+            }))
     }
 
     pub(super) fn request(&self) -> io::Result<Vec<u8>> {
-        let mut request = OcspRequest::new().map_err(openssl_error)?;
-        request
-            .add_id(self.certificate_id()?)
-            .map_err(openssl_error)?;
-        request.to_der().map_err(openssl_error)
+        let request =
+            Request::from_cert::<Sha1>(&self.issuer, &self.leaf).map_err(certificate_error)?;
+        OcspRequestBuilder::default()
+            .with_request(request)
+            .build()
+            .to_der()
+            .map_err(certificate_error)
     }
 
-    pub(super) fn certificate_id(&self) -> io::Result<OcspCertId> {
-        OcspCertId::from_cert(MessageDigest::sha1(), &self.leaf, &self.issuer)
-            .map_err(openssl_error)
+    pub(super) fn certificate_id(&self) -> io::Result<CertId> {
+        CertId::from_cert::<Sha1>(&self.issuer, &self.leaf).map_err(certificate_error)
     }
 
     pub(super) fn cache_key(&self, responder: &str) -> io::Result<Vec<u8>> {
-        let mut key = self
-            .leaf
-            .digest(MessageDigest::sha256())
-            .map_err(openssl_error)?
-            .to_vec();
+        let leaf = self.leaf.to_der().map_err(certificate_error)?;
+        let mut key = Sha256::digest(&leaf).to_vec();
         key.extend_from_slice(responder.as_bytes());
         Ok(key)
     }
 }
 
-pub(super) fn load_trusted_certificates(path: &Path) -> io::Result<Vec<X509>> {
-    let certificates = load_certificates(path)?;
-    certificates
+pub(super) fn load_trusted_certificates(path: &Path) -> io::Result<Vec<Certificate>> {
+    load_certificates(path)?
         .into_iter()
-        .map(|certificate| X509::from_der(certificate.as_ref()).map_err(openssl_error))
+        .map(|certificate| parse_certificate(certificate.as_ref()))
         .collect()
 }
 
-pub(super) fn openssl_error(error: openssl::error::ErrorStack) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error)
+pub(super) fn parse_certificate(der: &[u8]) -> io::Result<Certificate> {
+    Certificate::from_der(der).map_err(certificate_error)
+}
+
+pub(super) fn is_self_issued(certificate: &Certificate) -> bool {
+    certificate.tbs_certificate().issuer() == certificate.tbs_certificate().subject()
+        && VerifyingKey::try_from(certificate)
+            .and_then(|key| key.verify(certificate))
+            .is_ok()
+}
+
+pub(super) fn candidate_issued(issuer: &Certificate, certificate: &Certificate) -> bool {
+    issuer.tbs_certificate().subject() == certificate.tbs_certificate().issuer()
+        && VerifyingKey::try_from(issuer)
+            .and_then(|key| key.verify(certificate))
+            .is_ok()
+}
+
+pub(super) fn certificate_error(error: impl std::fmt::Display) -> io::Error {
+    invalid_data(error)
+}
+
+pub(super) fn invalid_data(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }

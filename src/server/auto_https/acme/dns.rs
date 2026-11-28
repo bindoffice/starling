@@ -1,7 +1,6 @@
 use super::*;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use openssl::hash::{MessageDigest, hash};
 use std::process::Stdio;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -37,8 +36,7 @@ impl Dns01Challenge {
                 "ACME DNS-01 authorization has an invalid identifier \"{identifier}\""
             )));
         }
-        let digest =
-            hash(MessageDigest::sha256(), key_authorization.as_bytes()).map_err(openssl_error)?;
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(key_authorization.as_bytes());
         Ok(Self {
             domain: if wildcard {
                 format!("*.{base}")
