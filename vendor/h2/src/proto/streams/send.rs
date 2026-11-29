@@ -262,15 +262,12 @@ impl Send {
         // on idle streams and §6.4 says RST_STREAM on idle is a PROTOCOL_ERROR.
         // Keep the queued HEADERS so the stream opens, then send the reset
         // immediately after.
-        // A user reset with NO_ERROR after the response has been closed is
-        // how Nginx tells the peer that the remaining request body is being
-        // discarded. Preserve the queued response so the reset cannot race
-        // ahead of the HEADERS/DATA frames and erase the response entirely.
-        let preserve_closed_response = initiator == Initiator::User
-            && reason == Reason::NO_ERROR
-            && stream.state.is_send_closed();
+        // A user reset with NO_ERROR is how Nginx tells the peer that the
+        // remaining request body is being discarded. Preserve queued DATA so
+        // the reset cannot race ahead of bytes that were already accepted.
+        let preserve_queued_data = initiator == Initiator::User && reason == Reason::NO_ERROR;
 
-        if !stream.is_pending_open && !preserve_closed_response {
+        if !stream.is_pending_open && !preserve_queued_data {
             // Otherwise, drop any buffered DATA/HEADERS and only send the
             // reset.
             //

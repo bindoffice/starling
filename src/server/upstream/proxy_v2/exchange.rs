@@ -103,17 +103,27 @@ async fn send_h2_body(
 ) -> Result<(), ProxyFailure> {
     if let Some(body_stream) = body_stream {
         let mut total = 0_u64;
-        while let Some(chunk) = body_stream
-            .next_limited(&mut total, body_limit)
-            .await
-            .map_err(proxy_failure_from_io)?
-        {
+        loop {
+            let chunk = match body_stream.next_limited(&mut total, body_limit).await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(error) => {
+                    abort_h2_request_body(stream);
+                    return Err(proxy_failure_from_io(error));
+                }
+            };
             send_h2_chunk(stream, &chunk, false, timeout).await?;
         }
         send_h2_request_trailers(stream, body_stream).await?;
         return Ok(());
     }
     send_h2_chunk(stream, body, true, timeout).await
+}
+
+fn abort_h2_request_body(stream: &mut h2::SendStream<Bytes>) {
+    // A CANCEL reset discards queued DATA. NO_ERROR keeps the prefix already
+    // read by the proxy visible to the upstream before the stream terminates.
+    stream.send_reset(h2::Reason::NO_ERROR);
 }
 
 async fn send_h2_request_trailers(
