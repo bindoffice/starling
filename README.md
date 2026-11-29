@@ -176,12 +176,14 @@ Starling 以 Nginx 1.31.9 的配置和运行行为作为主要参考。HTTP/3 �
 请求/响应映射、流式请求正文、请求/响应 trailers、HTTP 103、HTTP/3
 客户端证书与 `ssl_ocsp`、自动 Alt-Svc 注入，以及 reload/ACME 续期时的
 QUIC server config 热更新；显式 `http3 off` 会关闭对应 QUIC listener。
-不同 QUIC 监听地址可各自持有 endpoint，已存在 endpoint 可热更新，移除
-listener 也可热关闭；但新增 listener、重绑定 UDP 地址或重新启用仍需重启。
-当前仍不支持 0-RTT 和多 worker/`SO_REUSEPORT` UDP 分发，所有 QUIC
-endpoint 固定由首个 worker shard 驱动，不会随 Tokio 线程数增加独立收包路径。
-运行时缺口主要包括 Nginx 1.31.5+ predicate locations 和
-`open_file_cache` 完整长尾语义。WASM 与脚本 content handler 已支持，
+不同 QUIC 监听地址可各自持有 endpoint；新增、移除、重绑定 QUIC-only
+listener 以及 `http3 off` 后重新启用均可在 reload 中完成。配置
+`listen ... quic reuseport` 时每个 worker shard 建立独立 endpoint 和收包
+路径；未启用 `reuseport` 时仍由单个 shard 驱动。0-RTT 仍保持关闭。
+Nginx 1.31.5+ predicate locations 和 `open_file_cache` 的 `min_uses`、
+`open_file_cache_errors` 长尾语义已支持；`open_file_cache_events` 在当前
+平台按 Nginx 的 vnode 不可用路径回退到 `open_file_cache_valid` 周期检查。
+WASM 与脚本 content handler 已支持，
 过滤/流式/进程隔离模式仍受限；自动 HTTPS 已支持 HTTP-01 与 DNS-01，
 当前只缺 TLS-ALPN-01。原生多 worker master 模型和 C ABI 动态模块明确暂缓，
 其中 `load_module` 会接受并告警忽略。
@@ -251,9 +253,9 @@ TLSv1.3 和 ALPN `h3`。小响应为 5 字节静态文件，使用 8 个 QUIC �
 这组数据体现的是两个实现不同的路径特征：小响应下 Nginx 的单核请求吞吐约为
 Starling 的 1.36 倍，但 Starling 的 p99 更低；8 MiB 下载下 Starling 的吞吐
 约为 Nginx 的 1.76 倍，p99 也明显更低。结果不能外推为公网、多 worker 或
-带丢包网络下的普遍结论。当前 Starling 的 QUIC endpoint 只接入第一个 worker
-shard；不同监听地址会分别创建 endpoint，但都由该 shard 驱动，因此本表刻意
-固定为单 shard。多 worker UDP 分发、0-RTT 和长时间连接复用仍需后续专项测试。
+带丢包网络下的普遍结论。当前 Starling 只有显式启用 `reuseport` 时才为每个
+worker shard 建立独立 QUIC 收包路径；本表仍刻意固定为单 shard，尚未覆盖多
+shard UDP 分发。0-RTT 和长时间连接复用仍需后续专项测试。
 
 可复现的客户端位于 [examples/h3load.rs](examples/h3load.rs)。示例命令：
 

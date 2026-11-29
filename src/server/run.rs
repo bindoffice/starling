@@ -46,6 +46,8 @@ pub async fn run(
         reload: Arc::new(reload_tx),
         tls_configs: Arc::new(RwLock::new(tls_configs)),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
+        http3_control: Arc::new(Mutex::new(Vec::new())),
+        next_http3_endpoint_id: Arc::new(AtomicU64::new(1)),
         tls_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
         stream_tls_configs: Arc::new(RwLock::new(stream_tls_configs)),
         mail_tls_configs: Arc::new(RwLock::new(mail_tls_configs)),
@@ -310,7 +312,9 @@ pub(in crate::server) async fn reload(state: &SharedState, config_path: &Path, p
         return;
     }
     reopen_access_logs();
-    if let Err(err) = install_http3_server_configs(state, &new_config, &groups, &tls_configs) {
+    if let Err(err) =
+        install_http3_server_configs(state, &new_config, &old_groups, &groups, &tls_configs).await
+    {
         state
             .logger
             .log(LogLevel::Error, format!("reload failed: {err}"));

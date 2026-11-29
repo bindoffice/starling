@@ -36,6 +36,8 @@ use tokio_rustls::rustls::sign::CertifiedKey;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use crate::auth::{find_user_password, parse_authorization_header, verify_password};
+#[cfg(test)]
+use crate::config::match_location;
 use crate::config::{
     AccessLogDestination, AccessLogPath, AccessLogTarget, AccessRule, AutoindexFormat,
     ClientCertificateVerify, Condition, ConditionalConfig, ContentHandlerKind, DavMethod,
@@ -51,8 +53,8 @@ use crate::config::{
     ScgiPassConfig, ServerConfig, ServerName, ServerTokens, SetVariable, SplitClientsVariable,
     StoreConfig, StreamHandler, TlsCipherConfig, TlsCipherSuite, TlsProtocols,
     UpstreamAttemptTiming, UpstreamConfig, UpstreamKeepaliveConfig, UpstreamPeerGuard,
-    UpstreamServer, UserIdConfig, UserIdEnable, UserIdExpires, UwsgiPassConfig, match_location,
-    normalize_uri, normalize_uri_with_merge, parse_size_value,
+    UpstreamServer, UserIdConfig, UserIdEnable, UserIdExpires, UwsgiPassConfig, normalize_uri,
+    normalize_uri_with_merge, parse_size_value,
 };
 #[cfg(test)]
 use crate::http::read_upstream_response_timed_with_rate;
@@ -188,12 +190,16 @@ pub(in crate::server) fn requested_shutdown_mode(
         .filter(|mode| mode.requested())
 }
 
+type Http3EndpointRegistry = HashMap<ListenAddress, Vec<(u64, quinn::Endpoint)>>;
+
 #[derive(Clone)]
 pub struct SharedState {
     config: Arc<ArcSwap<RuntimeSnapshot>>,
     reload: Arc<watch::Sender<u64>>,
     tls_configs: Arc<RwLock<HashMap<ListenAddress, Arc<HttpTlsConfigs>>>>,
-    http3_endpoints: Arc<Mutex<HashMap<ListenAddress, quinn::Endpoint>>>,
+    http3_endpoints: Arc<Mutex<Http3EndpointRegistry>>,
+    http3_control: Arc<Mutex<Vec<mpsc::UnboundedSender<Http3Control>>>>,
+    next_http3_endpoint_id: Arc<AtomicU64>,
     tls_reload_lock: Arc<tokio::sync::Mutex<()>>,
     stream_tls_configs: Arc<RwLock<HashMap<ListenAddress, Arc<StreamTlsConfigs>>>>,
     mail_tls_configs: Arc<RwLock<HashMap<ListenAddress, Arc<MailTlsRuntimeConfig>>>>,

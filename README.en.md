@@ -192,13 +192,15 @@ request bodies, request/response trailers, HTTP 103, HTTP/3 client
 certificates and `ssl_ocsp`, automatic Alt-Svc injection, and QUIC
 server-config hot reload during reload/ACME renewal; explicit `http3 off`
 closes the corresponding QUIC listener. Distinct QUIC listen addresses can own
-separate endpoints; existing endpoints can be hot-updated and removed
-listeners can be closed without a restart. Adding a listener, rebinding a UDP
-address, or re-enabling one still requires a restart. It does not yet support
-0-RTT or multi-worker/`SO_REUSEPORT` UDP distribution; all QUIC endpoints are
-driven by the first worker shard, and adding Tokio threads does not create
-independent receive paths. Runtime gaps are mainly Nginx 1.31.5+ predicate
-locations and full `open_file_cache` long-tail semantics. WASM and script
+separate endpoints; adding, removing, rebinding QUIC-only listeners, and
+re-enabling an address after `http3 off` are handled during reload. With
+`listen ... quic reuseport`, every worker shard creates an independent endpoint
+and receive path; without `reuseport`, one shard drives the endpoint. 0-RTT
+remains disabled. Nginx 1.31.5+ predicate locations and the
+`open_file_cache` `min_uses` and `open_file_cache_errors` long-tail semantics
+are supported. `open_file_cache_events` follows Nginx's fallback to periodic
+`open_file_cache_valid` checks when vnode events are unavailable on the
+platform. WASM and script
 content handlers are supported, while filter/streaming/process-isolation modes
 remain limited; Automatic HTTPS supports HTTP-01 and DNS-01, with only
 TLS-ALPN-01 missing. The native multi-worker master model and C ABI dynamic
@@ -283,10 +285,10 @@ single-core request throughput is about 1.36x Starling, but Starling has lower
 p99 latency. For 8 MiB downloads, Starling throughput is about 1.76x Nginx and
 p99 is also substantially lower. The results do not generalize to public
 networks, multiple processes, or lossy links. The current Starling QUIC
-endpoints are all driven by the first worker shard; distinct listen addresses
-still get separate endpoints, but this table intentionally fixes the run to one
-shard. Multi-worker UDP distribution, 0-RTT, and long-lived connection reuse
-still need dedicated testing.
+implementation only creates an independent QUIC receive path per worker shard
+when `reuseport` is explicitly enabled. This table intentionally fixes the run
+to one shard and does not cover multi-shard UDP distribution. 0-RTT and
+long-lived connection reuse still need dedicated testing.
 
 The reproducible client is in [examples/h3load.rs](examples/h3load.rs). Example
 command:

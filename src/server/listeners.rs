@@ -74,15 +74,15 @@ fn http_listeners_reload_compatible(
             .iter()
             .find(|candidate| candidate.address == old.address)
         else {
-            if old.tcp || !old.quic {
+            if old.tcp {
                 return false;
             }
             continue;
         };
-        if old.tcp != new.tcp || (!old.quic && new.quic) {
+        if old.tcp != new.tcp {
             return false;
         }
-        if old.tcp
+        if (old.tcp || new.tcp)
             && (old.ssl != new.ssl
                 || old.http2 != new.http2
                 || old.proxy_protocol != new.proxy_protocol
@@ -93,7 +93,7 @@ fn http_listeners_reload_compatible(
     }
     new_groups
         .iter()
-        .all(|new| old_groups.iter().any(|old| old.address == new.address))
+        .all(|new| old_groups.iter().any(|old| old.address == new.address) || !new.tcp)
 }
 
 pub(in crate::server) fn build_listener_groups(config: &RuntimeConfig) -> Vec<ListenerGroup> {

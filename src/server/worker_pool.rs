@@ -44,7 +44,19 @@ impl WorkerPool {
         };
         let workers = worker_layout.len();
         let blocking_threads = (blocking_thread_limit / workers).max(1);
-        let mut specs: Vec<WorkerSpec> = (0..workers).map(WorkerSpec::new).collect();
+        let mut specs: Vec<WorkerSpec> = (0..workers)
+            .map(|id| {
+                let (control_tx, control_rx) = mpsc::unbounded_channel();
+                WorkerSpec::new(id, control_tx, control_rx)
+            })
+            .collect();
+        if let Ok(mut controls) = state.http3_control.lock() {
+            controls.extend(specs.iter().map(|spec| spec.http3_control_tx.clone()));
+        } else {
+            return Err(io::Error::other(
+                "HTTP/3 worker control registry lock was poisoned",
+            ));
+        }
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut unix_socket_paths = UnixSocketCleanup::default();
 
@@ -98,10 +110,21 @@ impl WorkerPool {
                         format!("QUIC bind() to {} is unsupported", group.address),
                     ));
                 };
-                let socket = bind_udp_socket(address, &group.socket_options).map_err(|err| {
-                    io::Error::new(err.kind(), format!("bind() to udp:{address} failed: {err}"))
-                })?;
-                specs[0].http_quic.push((socket.into_std()?, group));
+                let shards = if group.socket_options.reuseport && workers > 1 {
+                    workers
+                } else {
+                    1
+                };
+                for spec in specs.iter_mut().take(shards) {
+                    let socket =
+                        bind_udp_socket(address, &group.socket_options).map_err(|err| {
+                            io::Error::new(
+                                err.kind(),
+                                format!("bind() to udp:{address} failed: {err}"),
+                            )
+                        })?;
+                    spec.http_quic.push((socket.into_std()?, group.clone()));
+                }
             }
         }
 
@@ -353,6 +376,8 @@ fn build_worker_runtime(
 
 struct WorkerSpec {
     id: usize,
+    http3_control_tx: mpsc::UnboundedSender<Http3Control>,
+    http3_control: mpsc::UnboundedReceiver<Http3Control>,
     http_tcp: Vec<(StdTcpListener, ListenerGroup)>,
     http_quic: Vec<(StdUdpSocket, ListenerGroup)>,
     stream_tcp: Vec<(StdTcpListener, StreamRoute)>,
@@ -367,9 +392,15 @@ struct WorkerSpec {
 }
 
 impl WorkerSpec {
-    fn new(id: usize) -> Self {
+    fn new(
+        id: usize,
+        http3_control_tx: mpsc::UnboundedSender<Http3Control>,
+        http3_control: mpsc::UnboundedReceiver<Http3Control>,
+    ) -> Self {
         Self {
             id,
+            http3_control_tx,
+            http3_control,
             http_tcp: Vec::new(),
             http_quic: Vec::new(),
             stream_tcp: Vec::new(),
@@ -422,6 +453,7 @@ impl WorkerSpec {
         }
         Ok(PreparedWorker {
             id: self.id,
+            http3_control: self.http3_control,
             http_tcp,
             http_quic,
             stream_tcp,
@@ -439,6 +471,7 @@ impl WorkerSpec {
 
 struct PreparedWorker {
     id: usize,
+    http3_control: mpsc::UnboundedReceiver<Http3Control>,
     http_tcp: Vec<(TcpListener, ListenerGroup)>,
     http_quic: Vec<(StdUdpSocket, ListenerGroup)>,
     stream_tcp: Vec<(TcpListener, StreamRoute)>,
@@ -466,64 +499,12 @@ async fn worker_main(
             shutdown.clone(),
         ));
     }
-    for (socket, group) in worker.http_quic {
-        let tls_configs = state.tls_configs.read().await.get(&group.address).cloned();
-        let Some(tls_configs) = tls_configs else {
-            state.logger.log(
-                LogLevel::Error,
-                format!("no QUIC TLS configuration for listener {}", group.address),
-            );
-            continue;
-        };
-        let config = state.current_config();
-        let server_config = match build_http3_server_config(&config, &group, tls_configs) {
-            Ok(config) => config,
-            Err(err) => {
-                state.logger.log(
-                    LogLevel::Error,
-                    format!("cannot configure HTTP/3 for {}: {err}", group.address),
-                );
-                continue;
-            }
-        };
-        let endpoint = match quinn::Endpoint::new(
-            quinn::EndpointConfig::default(),
-            Some(server_config),
-            socket,
-            Arc::new(quinn::TokioRuntime),
-        ) {
-            Ok(endpoint) => endpoint,
-            Err(err) => {
-                state.logger.log(
-                    LogLevel::Error,
-                    format!("cannot start HTTP/3 listener {}: {err}", group.address),
-                );
-                continue;
-            }
-        };
-        match state.http3_endpoints.lock() {
-            Ok(mut endpoints) => {
-                endpoints.insert(group.address.clone(), endpoint.clone());
-            }
-            Err(_) => {
-                state.logger.log(
-                    LogLevel::Error,
-                    format!(
-                        "cannot register HTTP/3 endpoint for {}: registry lock was poisoned",
-                        group.address
-                    ),
-                );
-                endpoint.close(quinn::VarInt::from_u32(0), b"startup failed");
-                continue;
-            }
-        }
-        tasks.spawn(http3_accept_loop(
-            endpoint,
-            group,
-            state.clone(),
-            shutdown.clone(),
-        ));
-    }
+    tasks.spawn(http3_control_loop(
+        worker.http3_control,
+        worker.http_quic,
+        state.clone(),
+        shutdown.clone(),
+    ));
     #[cfg(unix)]
     for (listener, group) in worker.http_unix {
         tasks.spawn(accept_unix_loop(

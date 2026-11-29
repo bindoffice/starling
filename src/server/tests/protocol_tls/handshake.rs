@@ -62,6 +62,8 @@ async fn completes_tls_handshake_and_serves_https() {
         reload: Arc::new(reload),
         tls_configs: Arc::new(RwLock::new(HashMap::new())),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
+        http3_control: Arc::new(Mutex::new(Vec::new())),
+        next_http3_endpoint_id: Arc::new(AtomicU64::new(1)),
         tls_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
         stream_tls_configs: Arc::new(RwLock::new(HashMap::new())),
         mail_tls_configs: Arc::new(RwLock::new(HashMap::new())),

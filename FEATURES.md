@@ -158,7 +158,8 @@ HTTP 代理、TLS、stream 代理与 mail 代理能力。
   `if`、`stream`、`mail`。
 - CLI：`-t`、`-T`、`-q`、`-v`、`-V`、`-s`、`-p`、`-c`、`-e`、`-g`。
 - 进程：daemon、PID 文件、`stop`/`quit`/`reload`/`reopen` 信号；reload
-  会重载配置、TLS 证书和 error log，监听 socket 变化需要重启。
+  会重载配置、TLS 证书和 error log；TCP、stream 与 mail 监听 socket 变化
+  需要重启，QUIC-only listener 支持运行时新增、移除和重绑定。
 - 错误日志：可重复 `error_log` 目标、文件/`stderr`、每目标独立级别过滤，
   以及 `syslog:server=...` 的 UDP/UNIX 数据报输出；写入 syslog 时按事件
   级别动态生成 RFC 3164 PRI。
@@ -190,7 +191,8 @@ HTTP 代理、TLS、stream 代理与 mail 代理能力。
   `ipv6only=on|off`、`so_keepalive=on|off|idle:interval:count`、
   `fastopen=`、`deferred` 与 Linux `multipath`（MPTCP）会进入统一 socket
   建绑流程；同一地址的重复 socket 参数和重复 `default_server` 会在配置阶段
-  拒绝，参数变化会触发 reload 的“监听 socket 变化需要重启”保护。
+  拒绝；TCP 共用地址的参数变化会触发 reload 的重启保护，QUIC-only
+  listener 的 UDP 参数变化通过 worker 控制通道重绑定。
 - HTTP/2：`listen ... ssl http2` 或 http/server 级 `http2 on` 的 TLS ALPN 协商，
   以及明文监听的 HTTP/2 prior-knowledge preface 自动识别；
   `http2_max_concurrent_streams`、`http2_body_preread_size`、
@@ -216,9 +218,11 @@ HTTP 代理、TLS、stream 代理与 mail 代理能力。
   使用新证书和 TLS 配置，已有连接不受影响。显式 `http3 off` 不会绑定 QUIC
   listener，reload 时移除的 QUIC listener 会关闭对应 endpoint。普通
   HTTP/1.1/HTTP/2 响应会自动添加 `Alt-Svc: h3=":<port>"; ma=86400`，已有
-  `Alt-Svc` 响应头时不会覆盖。每个不同的 QUIC 监听地址各自持有一个 endpoint；
-  reload 可以逐个更新现有 endpoint 的 server config，或单独关闭已移除的
-  endpoint。所有 UDP endpoint 当前固定由首个 worker shard 驱动，0-RTT 关闭。
+  `Alt-Svc` 响应头时不会覆盖。reload 可动态新增、移除和重绑定 QUIC-only
+  listener，也可重新启用已通过 `http3 off` 关闭的地址；每个 worker shard
+  通过控制通道管理本地 endpoint。配置 `listen ... quic reuseport` 时每个
+  worker shard 分别绑定 UDP socket 并拥有独立 endpoint/收包路径，未配置
+  `reuseport` 时保持单 shard 收包。0-RTT 保持关闭。
 - PROXY protocol v1/v2：HTTP 与 stream 流式监听的 `listen ... proxy_protocol`，
   支持 v1 的 `TCP4`、`TCP6`、`UNKNOWN`，v2 的 IPv4/IPv6 地址头、TLV 及
   `LOCAL`/不支持命令的无地址语义，以及
@@ -275,7 +279,10 @@ HTTP 代理、TLS、stream 代理与 mail 代理能力。
   `msie_refresh on|off`（默认 `off`）将 MSIE 的 301/302 响应改为 200
   Refresh HTML。
 - 虚拟主机：精确、通配符、正则 `server_name` 和默认 server。
-- Location：`=`、`^~`、前缀、正则、命名 location 与嵌套 location。
+- Location：`=`、`^~`、前缀、正则、命名 location、嵌套 location，以及
+  Nginx 1.31.5+ predicate location。谓词按变量真值匹配，空字符串和 `0`
+  为假；同一作用域按 exact、最长 static prefix 的嵌套匹配、regex、第一个
+  为真的 predicate、普通 prefix 顺序回退，并支持内部重定向后的重新匹配。
 - Rewrite：`return`、`rewrite`、`set`、`if`、`break`、变量和请求阶段重定向；
   `set`/`rewrite`/`return`/`if` 按配置声明顺序组成单一脚本，`if` 内动作与
   后续规则共享当前变量状态；`last` 重新匹配 location 但不重放 server
@@ -565,6 +572,12 @@ HTTP 代理、TLS、stream 代理与 mail 代理能力。
   `sub_filter_last_modified`。
 - 响应追加：`add_before_body`、`add_after_body` 与 `addition_types`，支持
   server/location 继承、变量 URI、子请求拼接，并修正内容长度、范围和 ETag。
+- `open_file_cache`：支持 `max`、`inactive`、`open_file_cache_valid`、
+  `open_file_cache_min_uses`、`open_file_cache_errors` 和
+  `open_file_cache_events`。`min_uses` 达标后才保留小型文件内容快照；
+  `errors` 在有效期内复用打开失败的 errno；`events` 在当前没有 vnode
+  事件后端的平台按 Nginx 语义回退到 `valid` 周期复检。大于 64 KiB 的文件
+  不保留内容快照或共享文件描述符，每次响应使用独立文件句柄。
 - SSI：`ssi on|off`、`ssi_silent_errors`、`ssi_ignore_recycled_buffers`、
   `ssi_min_file_chunk`、`ssi_value_length`、`ssi_types`、
   `ssi_last_modified`，支持 `include virtual|file`、`echo`、`config`、
@@ -810,23 +823,12 @@ Starling 不是 Nginx 二进制模块或 ABI 兼容层。兼容性状态需要�
 
 ### 运行时功能缺口
 
-- HTTP/3/QUIC 运行时缺口：响应/请求 trailers、informational response、自动
-  Alt-Svc 注入、HTTP/3 客户端证书变量和 `ssl_ocsp` 集成已支持；每个不同
-  QUIC 监听地址可持有独立 endpoint，reload 可热更新已存在 endpoint 的
-  TLS/证书/server config，并关闭已移除的 endpoint。新增 QUIC listener、
-  重绑定现有 UDP 地址，或把已通过 `http3 off` 关闭的地址重新启用，仍需重启。
-  所有 UDP endpoint 固定绑定到首个 worker shard，增加 Tokio worker 线程不会
-  增加独立的 QUIC 收包路径，多 worker/`SO_REUSEPORT` UDP 分发尚未实现；
-  0-RTT 仍关闭。未显式配置 `http3` 时，`listen ... quic` 继续隐式启用
-  HTTP/3；显式 `http3 off` 则不会创建 QUIC listener。
-- Nginx 1.31.5+ predicate locations 尚未实现，包括变量真值语义（空字符串和
-  `0` 为假）、顶层多个谓词首个命中优先、嵌套谓词与 exact/regex 优先级，以及
-  内部重定向后的谓词 location 重匹配。当前 `location $arg_x` 会在配置期明确
-  拒绝，避免被误当作字面前缀路径；后续再实现完整谓词语义。
-- `open_file_cache` 已实现基础文件复用，但仍缺少完整 Nginx 长尾语义：尚未
-  按 `min_uses` 决定是否进入缓存、缓存打开失败（`open_file_cache_errors`）
-  或写入事件日志（`open_file_cache_events`）；超过 64 KiB 的文件会绕过内容
-  缓存。
+- HTTP/3/QUIC 的 0-RTT 仍关闭；这是当前有意保留的运行时缺口，以规避重放
+  风险。未显式配置 `http3` 时，`listen ... quic` 继续隐式启用 HTTP/3；
+  显式 `http3 off` 则不会创建 QUIC listener。
+- HTTP/3 多 worker 收包需要显式配置 `listen ... quic reuseport`；未配置时
+  仍由单个 worker shard 驱动 UDP endpoint。纯 QUIC listener 的 reload 热
+  重绑定在同一地址上会先关闭旧 endpoint 再绑定新 socket，存在短暂建连窗口。
 - WASM 与脚本 content handler 已支持，但只覆盖 `content` 阶段、缓冲请求/
   响应和 in-process 隔离。请求/响应过滤器、流式正文、component-model ABI
   和进程隔离后端尚未实现，配置会明确拒绝；in-process 执行也不是严格的多租户

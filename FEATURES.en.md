@@ -205,7 +205,8 @@ they can be split further by responsibility.
 - CLI: `-t`, `-T`, `-q`, `-v`, `-V`, `-s`, `-p`, `-c`, `-e`, and `-g`.
 - Processes: daemon mode, PID files, and `stop`/`quit`/`reload`/`reopen`
   signals. Reload re-reads configuration, TLS certificates, and error logs;
-  listener socket changes require a restart.
+  TCP, stream, and mail listener socket changes require a restart, while
+  QUIC-only listeners support runtime add, remove, and rebind.
 - Error logs: repeatable `error_log` targets, file/`stderr` output, independent
   level filtering per target, and `syslog:server=...` UDP/UNIX datagram output;
   syslog writes dynamically generate RFC 3164 PRI values from the event level.
@@ -243,8 +244,8 @@ they can be split further by responsibility.
   `deferred`, and Linux `multipath` (MPTCP) enter the unified socket binding
   flow. Duplicate socket parameters for the same address and duplicate
   `default_server` declarations are rejected during configuration validation;
-  parameter changes trigger the reload protection requiring a restart when
-  listener sockets change.
+  parameter changes on shared TCP addresses trigger restart protection, while
+  QUIC-only UDP parameter changes rebind through worker control channels.
 - HTTP/2: TLS ALPN negotiation through `listen ... ssl http2` or http/server
   `http2 on`, plus automatic prior-knowledge preface detection for cleartext
   listeners. `http2_max_concurrent_streams`, `http2_body_preread_size`,
@@ -277,10 +278,12 @@ they can be split further by responsibility.
   endpoint for a removed QUIC listener. HTTP/1.1 and HTTP/2 responses
   automatically receive `Alt-Svc: h3=":<port>"; ma=86400` unless an `Alt-Svc`
   header is already present. Each distinct QUIC listen address owns a separate
-  endpoint; reload can update the server config of existing endpoints
-  individually or close only the endpoints that were removed. All UDP
-  endpoints are currently driven by the first worker shard, and 0-RTT is
-  disabled.
+  endpoint. Reload can dynamically add, remove, and rebind QUIC-only
+  listeners, including re-enabling an address disabled with `http3 off`.
+  Worker shards manage local endpoints through control channels. With
+  `listen ... quic reuseport`, each worker shard binds its own UDP socket and
+  owns an independent endpoint/receive path; without `reuseport`, one shard
+  drives UDP ingress. 0-RTT remains disabled.
 - PROXY protocol v1/v2: `listen ... proxy_protocol` for HTTP and stream
   streaming listeners, with v1 `TCP4`, `TCP6`, and `UNKNOWN`; v2 IPv4/IPv6
   address headers, TLVs, and addressless semantics for `LOCAL`/unsupported
@@ -344,7 +347,12 @@ they can be split further by responsibility.
   `msie_refresh on|off` (default `off`) rewrites MSIE 301/302 responses as
   200 Refresh HTML.
 - Virtual hosts: exact, wildcard, and regex `server_name`, plus default server.
-- Location: `=`, `^~`, prefix, regex, named, and nested locations.
+- Location: `=`, `^~`, prefix, regex, named, nested, and Nginx 1.31.5+
+  predicate locations. Predicates use variable truthiness, where an empty
+  string and `0` are false. Resolution follows exact matches, nested matching
+  under the longest static prefix, regex locations, the first true predicate,
+  then the ordinary prefix fallback, and predicate locations are re-matched
+  after internal redirects.
 - Rewrite: `return`, `rewrite`, `set`, `if`, `break`, variables, and
   request-phase redirects. `set`/`rewrite`/`return`/`if` form a single script in
   declaration order; actions inside `if` share current variable state with
@@ -688,6 +696,13 @@ they can be split further by responsibility.
 - Response addition: `add_before_body`, `add_after_body`, and `addition_types`,
   with server/location inheritance, variable URIs, subrequest concatenation,
   and corrected content length, ranges, and ETag.
+- `open_file_cache`: supports `max`, `inactive`, `open_file_cache_valid`,
+  `open_file_cache_min_uses`, `open_file_cache_errors`, and
+  `open_file_cache_events`. Content retention for small files begins only
+  after `min_uses`; `errors` reuses a failed open's errno for the valid
+  interval; and `events` follows Nginx's fallback to periodic `valid` checks
+  when vnode events are unavailable. Files above 64 KiB retain neither content
+  snapshots nor shared descriptors and use an independent handle per response.
 - SSI: `ssi on|off`, `ssi_silent_errors`, `ssi_ignore_recycled_buffers`,
   `ssi_min_file_chunk`, `ssi_value_length`, `ssi_types`, and
   `ssi_last_modified`, supporting `include virtual|file`, `echo`, `config`,
@@ -956,30 +971,15 @@ status needs to be read in these separate categories:
 
 ### Runtime Gaps
 
-- HTTP/3/QUIC runtime gaps: request/response trailers, informational responses,
-  automatic Alt-Svc injection, HTTP/3 client-certificate variables, and
-  `ssl_ocsp` integration are supported. Each distinct QUIC listen address can
-  own an independent endpoint. Reload can update TLS/certificates/server
-  config on existing endpoints and close removed endpoints without a restart.
-  Adding a QUIC listener, rebinding an existing UDP address, or re-enabling an
-  address previously disabled with `http3 off` still requires a restart. All
-  UDP endpoints are currently bound to the first worker shard; adding Tokio
-  worker threads does not add independent QUIC receive paths, and
-  multi-worker/`SO_REUSEPORT` UDP distribution is not implemented. 0-RTT
-  remains disabled. `listen ... quic` enables HTTP/3 implicitly unless `http3`
-  is explicitly configured; explicit `http3 off` does not create a QUIC
-  listener.
-- Nginx 1.31.5+ predicate locations are not implemented, including variable
-  truthiness (an empty string and `0` are false), first-match priority among
-  top-level predicates, nested predicate and exact/regex priority, and
-  predicate-location rematching after internal redirects. `location $arg_x` is
-  now explicitly rejected during configuration so it cannot be mistaken for a
-  literal prefix path; full predicate semantics remain to be implemented.
-- `open_file_cache` implements basic file reuse, but not the full Nginx
-  long-tail semantics: `min_uses` is not yet used as the admission threshold,
-  failed opens (`open_file_cache_errors`) and event logging
-  (`open_file_cache_events`) are not cached/reported, and files above 64 KiB
-  bypass the content cache.
+- HTTP/3/QUIC still has 0-RTT disabled. This is an intentional runtime gap to
+  avoid replay risk. `listen ... quic` enables HTTP/3 implicitly unless
+  `http3` is explicitly configured; explicit `http3 off` does not create a
+  QUIC listener.
+- HTTP/3 receive-path scaling requires an explicit `listen ... quic reuseport`;
+  without it, a single worker shard drives UDP ingress. Hot rebinding a
+  QUIC-only listener on the same address closes the old endpoint before
+  binding the replacement socket, leaving a short connection-establishment
+  window.
 - WASM and script content handlers are supported, but only for the `content`
   phase, buffered request/response bodies, and in-process isolation.
   Request/response filters, streaming bodies, the component-model ABI, and a

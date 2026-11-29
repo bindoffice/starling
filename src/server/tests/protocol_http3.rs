@@ -700,37 +700,30 @@ async fn reload_replaces_quic_server_config_and_closes_removed_endpoint() {
         }
     "#;
     let (prefix, old_config) = test_config(&old_source, &[]);
-    let old_groups = build_listener_groups(&old_config);
-    let old_group = old_groups[0].clone();
-    let old_tls = build_tls_configs(&old_config, &old_groups)
-        .unwrap()
-        .remove(&old_group.address)
-        .unwrap();
-    let server_config = build_http3_server_config(&old_config, &old_group, old_tls).unwrap();
-    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let endpoint = quinn::Endpoint::new(
-        quinn::EndpointConfig::default(),
-        Some(server_config),
-        socket,
-        Arc::new(quinn::TokioRuntime),
-    )
-    .unwrap();
-    let server_address = endpoint.local_addr().unwrap();
     let state = test_state(&old_config);
-    state
-        .http3_endpoints
-        .lock()
-        .unwrap()
-        .insert(old_group.address.clone(), endpoint.clone());
     let (shutdown, shutdown_rx) = watch::channel(ShutdownMode::Running);
-    let server_task = tokio::spawn(http3_accept_loop(
-        endpoint.clone(),
-        old_group.clone(),
+    let (control, control_rx) = mpsc::unbounded_channel();
+    state.http3_control.lock().unwrap().push(control);
+    let server_task = tokio::spawn(http3_control_loop(
+        control_rx,
+        Vec::new(),
         state.clone(),
         shutdown_rx,
     ));
 
     let config_path = prefix.join("conf/nginx.conf");
+    std::fs::write(&config_path, &old_source).unwrap();
+    crate::server::run::reload(&state, &config_path, &prefix).await;
+    let server_address = state
+        .http3_endpoints
+        .lock()
+        .unwrap()
+        .values()
+        .next()
+        .and_then(|shards| shards.first())
+        .and_then(|(_, endpoint)| endpoint.local_addr().ok())
+        .expect("HTTP/3 listener was not added at runtime");
+
     std::fs::write(&config_path, new_source).unwrap();
     crate::server::run::reload(&state, &config_path, &prefix).await;
     let new_result = http3_handshake(server_address, &fixture.join("crl-ca.crt")).await;
@@ -747,12 +740,103 @@ async fn reload_replaces_quic_server_config_and_closes_removed_endpoint() {
 
     std::fs::write(&config_path, old_source).unwrap();
     crate::server::run::reload(&state, &config_path, &prefix).await;
-    assert!(state.http3_endpoints.lock().unwrap().is_empty());
-    assert!(build_listener_groups(&state.current_config()).is_empty());
+    let readded = state
+        .http3_endpoints
+        .lock()
+        .unwrap()
+        .values()
+        .next()
+        .and_then(|shards| shards.first())
+        .and_then(|(_, endpoint)| endpoint.local_addr().ok())
+        .expect("HTTP/3 listener was not re-added at runtime");
+    assert!(
+        http3_handshake(readded, &fixture.join("ca.crt"))
+            .await
+            .is_ok()
+    );
 
     let _ = shutdown.send(ShutdownMode::Graceful);
     let _ = tokio::time::timeout(Duration::from_secs(5), server_task).await;
 
+    let _ = std::fs::remove_dir_all(prefix);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reuseport_registers_one_quic_endpoint_per_worker() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = probe.local_addr().unwrap();
+    drop(probe);
+    let source = format!(
+        r#"
+            auto_https off;
+            events {{}}
+            http {{
+                http3 on;
+                server {{
+                    listen {address} quic reuseport;
+                    server_name localhost;
+                    ssl_certificate {};
+                    ssl_certificate_key {};
+                }}
+            }}
+        "#,
+        fixture.join("test.crt").display(),
+        fixture.join("test.key").display()
+    );
+    let (prefix, config) = test_config(&source, &[]);
+    let groups = build_listener_groups(&config);
+    let tls_configs = build_tls_configs(&config, &groups).unwrap();
+    let state = test_state(&config);
+    *state.tls_configs.write().await = tls_configs;
+    let (shutdown_tx, shutdown_rx) = watch::channel(ShutdownMode::Running);
+    let (background_shutdown_tx, _) = watch::channel(false);
+    let worker_pool = WorkerPool::start(WorkerPoolConfig {
+        groups,
+        stream_routes: build_stream_routes(&config),
+        mail_routes: build_mail_routes(&config),
+        state: state.clone(),
+        shutdown: shutdown_rx.clone(),
+        shutdown_tx: shutdown_tx.clone(),
+        worker_layout: vec![1, 1],
+        blocking_thread_limit: 8,
+    })
+    .await
+    .unwrap();
+
+    let registered = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(shards) = state
+                .http3_endpoints
+                .lock()
+                .unwrap()
+                .get(&ListenAddress::Inet(address))
+                .filter(|shards| shards.len() == 2)
+            {
+                break shards
+                    .iter()
+                    .filter_map(|(_, endpoint)| endpoint.local_addr().ok())
+                    .collect::<Vec<_>>();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("reuseport QUIC endpoints were not registered");
+    assert_eq!(registered.len(), 2);
+    assert!(
+        registered
+            .iter()
+            .all(|local| local.port() == address.port())
+    );
+
+    let _ = shutdown_tx.send(ShutdownMode::Graceful);
+    let _ = background_shutdown_tx.send(true);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), worker_pool.wait())
+            .await
+            .is_ok()
+    );
     let _ = std::fs::remove_dir_all(prefix);
 }
 
