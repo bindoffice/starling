@@ -184,6 +184,7 @@ main.rs
 | `src/server/variables/`、`src/server/limits.rs`、`src/server/resolver/` | Nginx 变量求值、map/geo 查询、连接限流、DNS 解析与缓存。 |
 | `src/logging/` | error log 多目标写入，access log 格式、文件缓存、轮转重开、gzip 和 syslog。 |
 | `src/auth.rs` | Basic Auth 解析及 `{PLAIN}`、`{SHA}`、`{SSHA}`、apr1、crypt 密码校验。 |
+| `src/script/` | Boa/Rhai 脚本适配、统一请求/响应模型、资源限制和脚本 content handler。 |
 | `src/wasm/` | Wasmtime 引擎、模块缓存、资源限制和 core module ABI v1。 |
 
 配置阶段与运行时阶段通过 `RuntimeConfig` 解耦：`runtime` 在启动或 reload 时
@@ -199,6 +200,8 @@ main.rs
   DNS-01 hook、证书续期和排障。
 - [docs/wasm.md](docs/wasm.md)：WASM content handler 配置、资源限制、
   core module ABI v1 和最小示例。
+- [docs/script.md](docs/script.md)：内置 JavaScript（Boa）和 Rhai content
+  handler、脚本接口、限制及多语言扩展方式。
 
 ## CI 与发布
 

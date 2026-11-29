@@ -193,6 +193,7 @@ main.rs
 | `src/server/variables/`, `src/server/limits.rs`, `src/server/resolver/` | Nginx variable evaluation, map/geo lookup, connection limits, DNS resolution, and caching. |
 | `src/logging/` | Multi-target error logging plus access-log formatting, file caching, rotation/reopen, gzip, and syslog. |
 | `src/auth.rs` | Basic Auth parsing and `{PLAIN}`, `{SHA}`, `{SSHA}`, apr1, and crypt password verification. |
+| `src/script/` | Boa/Rhai adapters, shared request/response model, resource limits, and script content handler. |
 | `src/wasm/` | Wasmtime engine, module cache, resource limits, and core module ABI v1. |
 
 Configuration and runtime are decoupled through `RuntimeConfig`: `runtime`
@@ -212,6 +213,8 @@ corresponding submodules.
   HTTP-01, DNS-01 hooks, certificate renewal, and troubleshooting.
 - [docs/wasm.en.md](docs/wasm.en.md): WASM content handler configuration,
   resource limits, core module ABI v1, and a minimal example.
+- [docs/script.en.md](docs/script.en.md): built-in JavaScript (Boa) and Rhai
+  content handlers, handler contract, limits, and adding languages.
 
 ## CI and Releases
 

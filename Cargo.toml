@@ -15,6 +15,7 @@ default = []
 [dependencies]
 arc-swap = "1.9"
 base64 = "0.22"
+boa_engine = { version = "0.22", default-features = false }
 bytes = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 crc32fast = "1.5"
@@ -35,6 +36,7 @@ pkcs8 = { version = "0.11", features = ["encryption", "pem", "std"] }
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
 regex = "1.12"
+rhai = { version = "1.27", features = ["sync"] }
 rustix = { version = "1.1", features = ["fs", "process", "stdio", "system"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2.2"

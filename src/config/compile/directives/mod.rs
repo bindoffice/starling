@@ -37,6 +37,7 @@ mod real_ip;
 mod request_body;
 mod request_headers;
 mod rewrite;
+mod script;
 mod server_tokens;
 mod stapling;
 mod store;
@@ -91,6 +92,8 @@ pub(in crate::config::compile) use real_ip::{apply_set_real_ip_from, parse_real_
 use request_body::{RequestBodySeen, try_apply_request_body_directive};
 use request_headers::try_apply_request_headers_directive;
 use rewrite::try_apply_rewrite_directive;
+pub(in crate::config::compile) use script::validate_script_config;
+use script::{ScriptSeen, try_apply_script_http_directive, try_apply_script_scope_directive};
 use server_tokens::try_apply_server_tokens_directive;
 pub(in crate::config::compile) use stapling::parse_resolver;
 pub(in crate::config::compile) use stapling::{
@@ -215,6 +218,7 @@ pub(super) struct SeenScopeDirectives {
     pub(super) stapling: StaplingSeen,
     tunnel: TunnelSeen,
     wasm: WasmSeen,
+    script: ScriptSeen,
 }
 
 pub(super) fn apply_http_directive(
@@ -225,6 +229,9 @@ pub(super) fn apply_http_directive(
     browser_seen: &mut BrowserSeen,
     seen: &mut SeenScopeDirectives,
 ) -> ConfigResult<()> {
+    if try_apply_script_http_directive(directive, context, &mut seen.script)? {
+        return Ok(());
+    }
     if try_apply_wasm_http_directive(directive, context, &mut seen.wasm)? {
         return Ok(());
     }
@@ -322,6 +329,9 @@ pub(super) fn apply_scope_directive(
     scope: Scope,
     seen: &mut SeenScopeDirectives,
 ) -> ConfigResult<()> {
+    if try_apply_script_scope_directive(directive, context, prefix, &mut seen.script)? {
+        return Ok(());
+    }
     if try_apply_wasm_scope_directive(directive, context, prefix, &mut seen.wasm)? {
         return Ok(());
     }

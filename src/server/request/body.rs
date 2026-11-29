@@ -46,13 +46,17 @@ fn location_may_stream_request_body(location: &LocationConfig) -> bool {
 
 fn config_may_stream_request_body(context: &EffectiveConfig) -> bool {
     let wasm_content = context.wasm.has_plugin();
+    let script_content = context.script.has_plugin();
     let proxy_streaming = context.proxy_pass.is_some()
         && !context.proxy_request_buffering
         && context.proxy_set_body.is_none()
         && context.proxy_pass_request_body
         && !context.proxy_cache_background_update
         && (context.mirrors.is_empty() || !context.mirror_request_body);
-    wasm_content || gateway_request_body_streaming(context, None) || proxy_streaming
+    wasm_content
+        || script_content
+        || gateway_request_body_streaming(context, None)
+        || proxy_streaming
 }
 
 fn gateway_request_body_streaming(context: &EffectiveConfig, request: Option<&Request>) -> bool {
@@ -119,6 +123,7 @@ fn request_body_buffering_required(request: &Request, context: &EffectiveConfig)
     let mirror = !context.mirrors.is_empty() && context.mirror_request_body;
     let dav_put = request.method == "PUT" && context.dav.allows(crate::config::DavMethod::Put);
     context.wasm.has_plugin()
+        || context.script.has_plugin()
         || context.client_body.in_file_only.enabled()
         || proxy
         || fastcgi
@@ -207,13 +212,27 @@ pub(in crate::server) fn set_buffered_request_body_variable(
 
 pub(in crate::server) fn effective_request_body_limit(context: &EffectiveConfig) -> u64 {
     let client_limit = context.client_max_body_size;
-    if !context.wasm.has_plugin() {
+    let plugin_limit = match (
+        context
+            .wasm
+            .has_plugin()
+            .then_some(context.wasm.request_body_max),
+        context
+            .script
+            .has_plugin()
+            .then_some(context.script.request_body_max),
+    ) {
+        (Some(wasm), Some(script)) => Some(wasm.min(script)),
+        (Some(limit), None) | (None, Some(limit)) => Some(limit),
+        (None, None) => None,
+    };
+    let Some(plugin_limit) = plugin_limit else {
         return client_limit;
-    }
+    };
     if client_limit == 0 {
-        context.wasm.request_body_max
+        plugin_limit
     } else {
-        client_limit.min(context.wasm.request_body_max)
+        client_limit.min(plugin_limit)
     }
 }
 

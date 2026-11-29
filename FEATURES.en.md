@@ -181,6 +181,10 @@ module orchestration and stable public interfaces:
   `config/compile/{directives,model}/wasm.rs`: Wasmtime engine, compiled module
   cache, instance concurrency limits, core module ABI v1, configuration
   validation, and content-handler runtime integration.
+- `script/` and `config/compile/{directives,model}/script.rs`: Boa JavaScript
+  and Rhai adapters, shared request/response JSON contract, script syntax
+  validation, content handling, and timeout/operation-budget/request-body/
+  response-body/instance-concurrency limits.
 
 New logic should be placed in the corresponding submodule instead of growing
 entry files. When production or test files approach 500 lines, check whether
@@ -309,6 +313,14 @@ they can be split further by responsibility.
   versioned core module ABI v1 (`starling_abi_version`, `starling_alloc`, and
   `starling_handle`) and does not expose WASI file, network, environment, or
   subprocess capabilities.
+- JavaScript/Rhai content handler: HTTP-level `script_engine` and
+  server/location-level `script_module` (`.js`/`.mjs`/`.cjs` use Boa, `.rhai`
+  uses Rhai), `script_handler`, `script_phase content`, `script_timeout`,
+  `script_operation_limit`, `script_request_body_max`,
+  `script_response_body_max`, `script_max_instances`, and
+  `script_isolation in-process`; both languages share ordered request headers,
+  body/base64 input, and a status/header/body response contract, while scripts
+  cannot set framing headers directly.
 - Error-page compatibility: inherited HTTP/server/location
   `msie_padding on|off` (default `on`) appends compatibility padding to
   built-in 4xx/5xx error pages for MSIE/Chrome;

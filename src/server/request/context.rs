@@ -359,6 +359,8 @@ pub(in crate::server) fn content_handler_for_context(
         Some(ContentHandlerKind::Proxy)
     } else if context.wasm.has_plugin() {
         Some(ContentHandlerKind::Wasm)
+    } else if context.script.has_plugin() {
+        Some(ContentHandlerKind::Script)
     } else {
         context
             .tunnel

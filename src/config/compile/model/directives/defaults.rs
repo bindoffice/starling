@@ -317,6 +317,7 @@ impl EffectiveConfig {
             limit_except: None,
             proxy_redirect: ProxyRedirectConfig::Rules(vec![ProxyRedirectRule::Default]),
             wasm: WasmConfig::default(),
+            script: ScriptConfig::default(),
         }
     }
 }

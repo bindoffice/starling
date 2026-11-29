@@ -83,6 +83,7 @@ mod request_headers;
 mod response_headers;
 mod response_transfer;
 mod rewrite_filters;
+mod script;
 mod secure_link;
 mod sent_headers;
 mod server_tokens;

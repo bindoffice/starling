@@ -186,6 +186,7 @@ pub(super) async fn serve_content(
         }
         Some(ContentHandlerKind::Tunnel) => error_response(500),
         Some(ContentHandlerKind::Wasm) => serve_wasm(request, env, context, variables).await,
+        Some(ContentHandlerKind::Script) => serve_script(request, env, context, variables).await,
         None => {
             if let Some(response) = serve_dav(request, env, context, location, variables).await {
                 response
@@ -232,7 +233,7 @@ async fn serve_wasm(
         return error_response(500);
     };
     let logger = variables.error_logger_for(context);
-    let body = match wasm_request_body(request, context.wasm.request_body_max).await {
+    let body = match content_handler_request_body(request, context.wasm.request_body_max).await {
         Ok(body) => body,
         Err(status) => return error_response(status),
     };
@@ -313,7 +314,99 @@ async fn serve_wasm(
     }
 }
 
-async fn wasm_request_body(request: &Request, limit: u64) -> Result<Vec<u8>, u16> {
+async fn serve_script(
+    request: &Request,
+    env: &RequestEnv,
+    context: &EffectiveConfig,
+    variables: &Variables,
+) -> Response {
+    let Some(plugin) = &context.script.plugin else {
+        return error_response(500);
+    };
+    let logger = variables.error_logger_for(context);
+    let body = match content_handler_request_body(request, context.script.request_body_max).await {
+        Ok(body) => body,
+        Err(status) => return error_response(status),
+    };
+    let permit = match tokio::time::timeout(
+        context.script.timeout,
+        context.script.instance_limiter.clone().acquire_owned(),
+    )
+    .await
+    {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) => return error_response(500),
+        Err(_) => {
+            log_script_error(
+                logger.as_ref(),
+                plugin,
+                "timed out waiting for a script instance slot",
+            );
+            return error_response(500);
+        }
+    };
+    let script_request = crate::script::ScriptRequest {
+        method: request.method.clone(),
+        target: request.target.clone(),
+        uri: env.uri.clone(),
+        args: env.args.clone().unwrap_or_default(),
+        version: request.version.clone(),
+        scheme: variables.scheme.to_string(),
+        host: variables.host.clone(),
+        remote_addr: request.remote_addr.to_string(),
+        local_addr: request.local_addr.to_string(),
+        headers: request
+            .headers
+            .iter()
+            .map(|header| (header.name.to_string(), header.value.clone()))
+            .collect(),
+        body,
+    };
+    let result = crate::script::call(
+        plugin.module.clone(),
+        context.script.handler.clone(),
+        script_request,
+        crate::script::ScriptLimits {
+            timeout: context.script.timeout,
+            operation_limit: context.script.operation_limit,
+            request_body_max: context.script.request_body_max,
+            response_body_max: context.script.response_body_max,
+        },
+        Some(permit),
+    )
+    .await;
+    match result {
+        Ok((script_response, stats)) => {
+            if logger
+                .as_ref()
+                .is_some_and(|logger| logger.enabled(crate::config::LogLevel::Debug))
+            {
+                let operations = stats
+                    .operations
+                    .map(|operations| operations.to_string())
+                    .unwrap_or_else(|| "-".into());
+                logger.as_ref().unwrap().log(
+                    crate::config::LogLevel::Debug,
+                    format!(
+                        "script module {} language={} sha1={} completed in {}ms operations={}",
+                        plugin.path.display(),
+                        stats.language.as_str(),
+                        plugin.module.digest(),
+                        stats.elapsed.as_millis(),
+                        operations
+                    ),
+                );
+            }
+            script_response_to_http(script_response, context)
+        }
+        Err(error) => {
+            log_script_error(logger.as_ref(), plugin, error.message());
+            error_response(500)
+        }
+    }
+}
+
+async fn content_handler_request_body(request: &Request, limit: u64) -> Result<Vec<u8>, u16> {
     let body = if let Some(stream) = request.body_stream.as_ref() {
         stream
             .read_to_end(limit)
@@ -354,6 +447,29 @@ fn wasm_response_to_http(
     response
 }
 
+fn script_response_to_http(
+    script_response: crate::script::ScriptResponse,
+    context: &EffectiveConfig,
+) -> Response {
+    let status = script_response.status;
+    let has_body = !script_response.body.is_empty();
+    let mut response = Response::new(status);
+    for (name, value) in script_response.headers {
+        response.add_header(&name, value);
+    }
+    if has_body && !matches!(status, 204 | 205 | 304) && response.header("Content-Type").is_none() {
+        response.set_header_static("Content-Type", context.default_type.clone());
+    }
+    if matches!(status, 204 | 304) {
+        response.body = ResponseBody::Empty;
+        response.remove_header("Content-Length");
+    } else {
+        response.body = ResponseBody::Bytes(script_response.body);
+        response.set_content_length();
+    }
+    response
+}
+
 fn log_wasm_error(
     logger: Option<&Arc<crate::logging::Logger>>,
     plugin: &crate::config::WasmPlugin,
@@ -366,6 +482,25 @@ fn log_wasm_error(
             format!(
                 "wasm module {} sha1={} failed: {message}",
                 plugin.path.display(),
+                plugin.module.digest()
+            ),
+        );
+    }
+}
+
+fn log_script_error(
+    logger: Option<&Arc<crate::logging::Logger>>,
+    plugin: &crate::config::ScriptPlugin,
+    message: &str,
+) {
+    if let Some(logger) = logger {
+        let message: String = message.chars().take(1024).collect();
+        logger.log(
+            crate::config::LogLevel::Error,
+            format!(
+                "script module {} language={} sha1={} failed: {message}",
+                plugin.path.display(),
+                plugin.module.language().as_str(),
                 plugin.module.digest()
             ),
         );

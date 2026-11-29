@@ -83,6 +83,7 @@ pub enum ContentHandlerKind {
     Proxy,
     Tunnel,
     Wasm,
+    Script,
 }
 
 #[derive(Debug, Clone)]

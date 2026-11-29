@@ -97,6 +97,7 @@ pub(super) fn compile_server(
         }
     }
     finalize_scope_directives(&mut context, &mut seen);
+    validate_script_config(&context, &directive.location)?;
     validate_wasm_config(&context, &directive.location)?;
     validate_upstream_buffering(&context, &directive.location)?;
     validate_charset_map(&context, &directive.location)?;
@@ -233,6 +234,7 @@ pub(super) fn compile_location(
         }
     }
     finalize_scope_directives(&mut context, &mut seen);
+    validate_script_config(&context, &directive.location)?;
     validate_wasm_config(&context, &directive.location)?;
     if directive.children.iter().any(|child| child.name == "alias") {
         context.alias_uri_prefix = match &matcher {

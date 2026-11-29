@@ -365,4 +365,5 @@ pub struct EffectiveConfig {
     pub limit_except: Option<LimitExcept>,
     pub proxy_redirect: ProxyRedirectConfig,
     pub wasm: WasmConfig,
+    pub script: ScriptConfig,
 }

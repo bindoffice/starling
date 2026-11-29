@@ -140,6 +140,9 @@ TLS 与 stream 代理能力。
 - `wasm/{mod,abi,runtime}.rs` 与 `config/compile/{directives,model}/wasm.rs`：
   Wasmtime 引擎、编译模块缓存、实例并发限制、core module ABI v1、配置
   校验和 content handler 运行时接入。
+- `script/` 与 `config/compile/{directives,model}/script.rs`：Boa JavaScript
+  和 Rhai 适配器、统一请求/响应 JSON 契约、脚本语法校验、内容处理器、
+  超时/操作预算/请求体/响应体/实例并发限制。
 
 新增逻辑应优先放入对应子模块，避免继续堆叠到入口文件；生产代码和测试代码
 单文件接近 500 行时，应检查是否可以按职责继续拆分。
@@ -247,6 +250,13 @@ TLS 与 stream 代理能力。
   快照切换。实现版本化 core module ABI v1（`starling_abi_version`、
   `starling_alloc`、`starling_handle`），不暴露 WASI 文件、网络、
   环境变量或子进程能力。
+- JavaScript/Rhai content handler：HTTP 级 `script_engine` 与
+  server/location 级 `script_module`（`.js`/`.mjs`/`.cjs` 使用 Boa，
+  `.rhai` 使用 Rhai）、`script_handler`、`script_phase content`、
+  `script_timeout`、`script_operation_limit`、`script_request_body_max`、
+  `script_response_body_max`、`script_max_instances`、
+  `script_isolation in-process`；两种语言共享有序请求头、正文/base64、
+  状态码/头部/正文响应契约，脚本不能直接设置分帧头。
 - 错误页兼容：HTTP/server/location 继承的 `msie_padding on|off`（默认
   `on`）为 MSIE/Chrome 的 4xx/5xx 内置错误页追加兼容 padding；
   `msie_refresh on|off`（默认 `off`）将 MSIE 的 301/302 响应改为 200

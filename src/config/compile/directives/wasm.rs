@@ -225,6 +225,8 @@ pub(in crate::config::compile) fn validate_wasm_config(
         Some("memcached_pass")
     } else if context.tunnel.pass.is_some() {
         Some("tunnel_pass")
+    } else if context.script.has_plugin() {
+        Some("script_module")
     } else if context.stub_status {
         Some("stub_status")
     } else if !context.dav.methods.is_empty() {

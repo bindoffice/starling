@@ -349,6 +349,7 @@ fn variable_expansion_supports_braces_and_headers() {
                 crate::config::ProxyRedirectRule::Default,
             ]),
             wasm: crate::config::WasmConfig::default(),
+            script: crate::config::ScriptConfig::default(),
         }
         .into(),
         locations: Vec::new(),

@@ -4,6 +4,7 @@ pub mod error;
 pub mod http;
 pub mod logging;
 pub mod runtime;
+pub mod script;
 pub mod server;
 pub mod wasm;
 
