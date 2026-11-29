@@ -18,6 +18,9 @@ gRPC, and TCP/UDP stream proxying.
 
 ## Highlights
 
+- **Automatic HTTPS**: enabled by default with automatic local development
+  certificates; public domains are issued and renewed through ACME, with
+  HTTP-01 and a generic DNS-01 hook. Wildcard domains can use DNS-01.
 - **Nginx-style configuration**: quotes, variables, nested blocks, `include`,
   `map`, `geo`, `split_clients`, locations, rewrites, `if`, and multi-level
   scope inheritance.
@@ -38,9 +41,7 @@ gRPC, and TCP/UDP stream proxying.
   certificates, CRL checks, and OCSP Stapling.
 - **Stream proxying**: TCP, UDP, UNIX sockets, TLS termination, SNI routing,
   PROXY protocol, connection limits, and half-close control.
-- **Automatic HTTPS**: enabled by default with automatic local development
-  certificates; public domains are issued and renewed through ACME, with
-  HTTP-01 and a generic DNS-01 hook. Wildcard domains can use DNS-01.
+
 
 ## Quick Start
 

@@ -16,6 +16,9 @@ TCP/UDP stream 代理。
 
 ## 核心能力
 
+- **自动 HTTPS**：默认开启，自动生成本地开发证书；公网域名通过 ACME
+  自动申请和续期，支持 HTTP-01 与通用 DNS-01 hook，通配符域名可使用
+  DNS-01。
 - **Nginx 风格配置**：支持引号、变量、嵌套块、`include`、`map`、
   `geo`、`split_clients`、location、rewrite、if 和多级作用域继承。
 - **现代 HTTP**：HTTP/1.0、HTTP/1.1、HTTP/2、HTTP/3/QUIC、TLS ALPN、
@@ -31,9 +34,7 @@ TCP/UDP stream 代理。
   URL 签名、客户端 TLS 证书、CRL 和 OCSP Stapling。
 - **Stream 代理**：TCP、UDP、UNIX socket、TLS 终止、SNI 路由、
   PROXY protocol、连接限流和半关闭控制。
-- **自动 HTTPS**：默认开启，自动生成本地开发证书；公网域名通过 ACME
-  自动申请和续期，支持 HTTP-01 与通用 DNS-01 hook，通配符域名可使用
-  DNS-01。
+
 
 ## 快速开始
 
