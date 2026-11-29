@@ -217,52 +217,6 @@ corresponding submodules.
 - [docs/script.en.md](docs/script.en.md): built-in JavaScript (Boa) and Rhai
   content handlers, handler contract, limits, and adding languages.
 
-## CI and Releases
-
-The repository provides the following automation:
-
-- `.github/workflows/ci.yml`: runs `cargo fmt`, Clippy, the full test suite, and
-  a release packaging check on pushes to `main`, pull requests, and manual
-  dispatches.
-- `.github/workflows/release.yml`: on a `v*` tag push or manual dispatch,
-  builds Linux, macOS, and Windows binaries, creates platform-specific
-  `tar.gz` or `zip` release archives plus `SHA256SUMS`, and creates or updates
-  a GitHub Release.
-- `scripts/ci.sh`: runs the same formatting, lint, test, and release build
-  checks locally.
-- `scripts/package-release.sh`: creates a platform archive containing the
-  binary, default configuration, static pages, log directory, and
-  documentation. Windows targets produce a `zip` containing `starling.exe`;
-  macOS/Linux targets produce `tar.gz` by default.
-
-The release tag must match the version in `Cargo.toml`:
-
-```bash
-git tag v0.2.1
-git push origin v0.2.1
-```
-
-Build a package locally:
-
-```bash
-cargo build --release --locked
-scripts/package-release.sh --version 0.2.1
-```
-
-The target platform and archive format can also be selected explicitly:
-
-```bash
-scripts/package-release.sh \
-  --version 0.2.1 \
-  --target aarch64-apple-darwin \
-  --archive-format tar.gz
-
-scripts/package-release.sh \
-  --version 0.2.1 \
-  --target x86_64-pc-windows-msvc \
-  --archive-format zip
-```
-
 ## Compatibility Notes
 
 Starling primarily targets the configuration and runtime behavior of Nginx
@@ -305,20 +259,20 @@ per-request `h2load` logs. HTTP/1.1 warms up for 1 second per group; HTTP/2
 warmup rounds use 10% of the requests per round. Results are the median of 3
 rounds.
 
-| Scenario | Implementation | Request throughput (req/s) | Transfer throughput (GiB/s) | p50 (ms) | p99 (ms) | Failures |
+| Scenario | Implementation | Request throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/1.1 small response | Starling | 1,217,725.45 | - | 0.080 | 0.327 | 0 |
-| HTTP/1.1 small response | Nginx 1.31.9 | 1,378,789.48 | - | 0.046 | 0.107 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Starling | 495,711.25 | - | 0.221 | 0.764 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 840,255.64 | - | 0.096 | 2.310 | 0 |
-| HTTP/1.1 8 MiB download | Starling | 6,771.99 | 52.91 | 1.650 | 5.880 | 0 |
-| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,743.30 | 52.68 | 1.680 | 5.850 | 0 |
-| HTTP/2 small response | Starling | 870,690.30 | - | 0.912 | 2.696 | 0 |
-| HTTP/2 small response | Nginx 1.31.9 | 854,548.93 | - | 0.884 | 1.485 | 0 |
-| HTTP/2 proxy small (keepalive) | Starling | 186,592.02 | - | 3.456 | 23.608 | 0 |
-| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 109,673.82 | - | 2.669 | 62.719 | 0 |
-| HTTP/2 8 MiB download | Starling | 5,788.97 | 45.25 | 32.708 | 84.690 | 0 |
-| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,216.39 | 25.16 | 46.519 | 113.122 | 0 |
+| HTTP/1.1 small response | Starling | 1,217,725.45 | 88.32% | 0.080 | 0.327 | 0 |
+| HTTP/1.1 small response | Nginx 1.31.9 | 1,378,789.48 | 100.00% | 0.046 | 0.107 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Starling | 495,711.25 | 59.00% | 0.221 | 0.764 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 840,255.64 | 100.00% | 0.096 | 2.310 | 0 |
+| HTTP/1.1 8 MiB download | Starling | 6,771.99 | 100.43% | 1.650 | 5.880 | 0 |
+| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,743.30 | 100.00% | 1.680 | 5.850 | 0 |
+| HTTP/2 small response | Starling | 870,690.30 | 101.89% | 0.912 | 2.696 | 0 |
+| HTTP/2 small response | Nginx 1.31.9 | 854,548.93 | 100.00% | 0.884 | 1.485 | 0 |
+| HTTP/2 proxy small (keepalive) | Starling | 186,592.02 | 170.13% | 3.456 | 23.608 | 0 |
+| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 109,673.82 | 100.00% | 2.669 | 62.719 | 0 |
+| HTTP/2 8 MiB download | Starling | 5,788.97 | 179.98% | 32.708 | 84.690 | 0 |
+| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,216.39 | 100.00% | 46.519 | 113.122 | 0 |
 
 On Linux cleartext TCP with `sendfile on`, this path sends DATA directly
 through the kernel `sendfile` from h2 and combines frame headers with the body
@@ -343,12 +297,12 @@ connection. Each group warms up for 1 second, then runs 3 independent rounds of
 5 seconds and takes the median. Client connections are re-established for each
 round so connection-level keep-alive limits do not distort throughput.
 
-| Scenario | Implementation | Request throughput (req/s) | Transfer throughput (GiB/s) | p50 (ms) | p99 (ms) | Failures |
+| Scenario | Implementation | Request throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/3 small response | Starling `quinn` + `h3` | 122,647 | - | 1.054 | 1.231 | 0 |
-| HTTP/3 small response | Nginx 1.31.9 | 166,581 | - | 0.622 | 2.105 | 0 |
-| HTTP/3 8 MiB download | Starling `quinn` + `h3` | 190.82 | 1.491 | 167.483 | 171.169 | 0 |
-| HTTP/3 8 MiB download | Nginx 1.31.9 | 108.16 | 0.845 | 244.966 | 790.959 | 0 |
+| HTTP/3 small response | Starling `quinn` + `h3` | 122,647 | 73.63% | 1.054 | 1.231 | 0 |
+| HTTP/3 small response | Nginx 1.31.9 | 166,581 | 100.00% | 0.622 | 2.105 | 0 |
+| HTTP/3 8 MiB download | Starling `quinn` + `h3` | 190.82 | 176.42% | 167.483 | 171.169 | 0 |
+| HTTP/3 8 MiB download | Nginx 1.31.9 | 108.16 | 100.00% | 244.966 | 790.959 | 0 |
 
 These results show different path characteristics. For small responses, Nginx
 single-core request throughput is about 1.36x Starling, but Starling has lower

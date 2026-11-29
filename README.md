@@ -204,50 +204,6 @@ main.rs
 - [docs/script.md](docs/script.md)：内置 JavaScript（Boa）和 Rhai content
   handler、脚本接口、限制及多语言扩展方式。
 
-## CI 与发布
-
-仓库提供以下自动化入口：
-
-- `.github/workflows/ci.yml`：在 push 到 `main`、Pull Request 和手动触发时运行
-  `cargo fmt`、Clippy、完整测试，并构建一次发布包验证打包流程。
-- `.github/workflows/release.yml`：推送 `v*` 标签或手动触发时，在 Linux、
-  macOS 和 Windows runner 上构建 Linux/macOS 的 x86_64/aarch64 及 Windows
-  x86_64 二进制，生成平台对应的 `tar.gz` 或 `zip` 发布包、`SHA256SUMS`，
-  并创建或更新 GitHub Release。
-- `scripts/ci.sh`：在本地执行与 CI 相同的格式、静态检查、测试和 release
-  构建。
-- `scripts/package-release.sh`：生成包含二进制、默认配置、静态页面、日志目录
-  和文档的平台发布包。Windows 目标默认生成包含 `starling.exe` 的 `zip`，
-  macOS/Linux 目标默认生成 `tar.gz`。
-
-发布标签必须与 `Cargo.toml` 中的版本一致：
-
-```bash
-git tag v0.2.1
-git push origin v0.2.1
-```
-
-本地打包示例：
-
-```bash
-cargo build --release --locked
-scripts/package-release.sh --version 0.2.1
-```
-
-也可以显式指定目标平台和归档格式：
-
-```bash
-scripts/package-release.sh \
-  --version 0.2.1 \
-  --target aarch64-apple-darwin \
-  --archive-format tar.gz
-
-scripts/package-release.sh \
-  --version 0.2.1 \
-  --target x86_64-pc-windows-msvc \
-  --archive-format zip
-```
-
 ## 兼容性说明
 
 Starling 以 Nginx 1.31.9 的配置和运行行为作为主要参考。HTTP/3 已提供
@@ -281,20 +237,20 @@ HTTP/2 小响应使用 64 个连接、每连接 16 个 stream、每轮 50 万请
 `h2load` 单请求日志。HTTP/1.1 每组预热 1 秒，HTTP/2 预热轮使用每轮请求数的
 10%，结果取 3 轮中位数。
 
-| 场景 | 实现 | 请求吞吐 (req/s) | 传输吞吐 (GiB/s) | p50 (ms) | p99 (ms) | 失败 |
+| 场景 | 实现 | 请求吞吐 (req/s) | 相对 Nginx | p50 (ms) | p99 (ms) | 失败 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/1.1 小响应 | Starling | 1,217,725.45 | - | 0.080 | 0.327 | 0 |
-| HTTP/1.1 小响应 | Nginx 1.31.9 | 1,378,789.48 | - | 0.046 | 0.107 | 0 |
-| HTTP/1.1 proxy small（keepalive） | Starling | 495,711.25 | - | 0.221 | 0.764 | 0 |
-| HTTP/1.1 proxy small（keepalive） | Nginx 1.31.9 | 840,255.64 | - | 0.096 | 2.310 | 0 |
-| HTTP/1.1 8 MiB 下载 | Starling | 6,771.99 | 52.91 | 1.650 | 5.880 | 0 |
-| HTTP/1.1 8 MiB 下载 | Nginx 1.31.9 | 6,743.30 | 52.68 | 1.680 | 5.850 | 0 |
-| HTTP/2 小响应 | Starling | 870,690.30 | - | 0.912 | 2.696 | 0 |
-| HTTP/2 小响应 | Nginx 1.31.9 | 854,548.93 | - | 0.884 | 1.485 | 0 |
-| HTTP/2 proxy small（keepalive） | Starling | 186,592.02 | - | 3.456 | 23.608 | 0 |
-| HTTP/2 proxy small（keepalive） | Nginx 1.31.9 | 109,673.82 | - | 2.669 | 62.719 | 0 |
-| HTTP/2 8 MiB 下载 | Starling | 5,788.97 | 45.25 | 32.708 | 84.690 | 0 |
-| HTTP/2 8 MiB 下载 | Nginx 1.31.9 | 3,216.39 | 25.16 | 46.519 | 113.122 | 0 |
+| HTTP/1.1 小响应 | Starling | 1,217,725.45 | 88.32% | 0.080 | 0.327 | 0 |
+| HTTP/1.1 小响应 | Nginx 1.31.9 | 1,378,789.48 | 100.00% | 0.046 | 0.107 | 0 |
+| HTTP/1.1 proxy small（keepalive） | Starling | 495,711.25 | 59.00% | 0.221 | 0.764 | 0 |
+| HTTP/1.1 proxy small（keepalive） | Nginx 1.31.9 | 840,255.64 | 100.00% | 0.096 | 2.310 | 0 |
+| HTTP/1.1 8 MiB 下载 | Starling | 6,771.99 | 100.43% | 1.650 | 5.880 | 0 |
+| HTTP/1.1 8 MiB 下载 | Nginx 1.31.9 | 6,743.30 | 100.00% | 1.680 | 5.850 | 0 |
+| HTTP/2 小响应 | Starling | 870,690.30 | 101.89% | 0.912 | 2.696 | 0 |
+| HTTP/2 小响应 | Nginx 1.31.9 | 854,548.93 | 100.00% | 0.884 | 1.485 | 0 |
+| HTTP/2 proxy small（keepalive） | Starling | 186,592.02 | 170.13% | 3.456 | 23.608 | 0 |
+| HTTP/2 proxy small（keepalive） | Nginx 1.31.9 | 109,673.82 | 100.00% | 2.669 | 62.719 | 0 |
+| HTTP/2 8 MiB 下载 | Starling | 5,788.97 | 179.98% | 32.708 | 84.690 | 0 |
+| HTTP/2 8 MiB 下载 | Nginx 1.31.9 | 3,216.39 | 100.00% | 46.519 | 113.122 | 0 |
 
 该路径在 Linux 明文 TCP 且 `sendfile on` 时由 h2 直接通过内核 `sendfile` 发送
 DATA，并用 `MSG_MORE` + `TCP_CORK` 合并帧头与正文；TLS、UNIX socket、非 Linux
@@ -315,12 +271,12 @@ TLSv1.3 和 ALPN `h3`。小响应为 5 字节静态文件，使用 8 个 QUIC �
 请求。每组先预热 1 秒，再独立运行 3 轮、每轮 5 秒，取中位数；每轮重新建立
 客户端连接，避免把连接级保活限制混入吞吐结果。
 
-| 场景 | 实现 | 请求吞吐 (req/s) | 传输吞吐 (GiB/s) | p50 (ms) | p99 (ms) | 失败 |
+| 场景 | 实现 | 请求吞吐 (req/s) | 相对 Nginx | p50 (ms) | p99 (ms) | 失败 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/3 小响应 | Starling `quinn` + `h3` | 122,647 | - | 1.054 | 1.231 | 0 |
-| HTTP/3 小响应 | Nginx 1.31.9 | 166,581 | - | 0.622 | 2.105 | 0 |
-| HTTP/3 8 MiB 下载 | Starling `quinn` + `h3` | 190.82 | 1.491 | 167.483 | 171.169 | 0 |
-| HTTP/3 8 MiB 下载 | Nginx 1.31.9 | 108.16 | 0.845 | 244.966 | 790.959 | 0 |
+| HTTP/3 小响应 | Starling `quinn` + `h3` | 122,647 | 73.63% | 1.054 | 1.231 | 0 |
+| HTTP/3 小响应 | Nginx 1.31.9 | 166,581 | 100.00% | 0.622 | 2.105 | 0 |
+| HTTP/3 8 MiB 下载 | Starling `quinn` + `h3` | 190.82 | 176.42% | 167.483 | 171.169 | 0 |
+| HTTP/3 8 MiB 下载 | Nginx 1.31.9 | 108.16 | 100.00% | 244.966 | 790.959 | 0 |
 
 这组数据体现的是两个实现不同的路径特征：小响应下 Nginx 的单核请求吞吐约为
 Starling 的 1.36 倍，但 Starling 的 p99 更低；8 MiB 下载下 Starling 的吞吐
