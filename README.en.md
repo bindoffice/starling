@@ -12,7 +12,7 @@ with common Nginx configurations. This includes HTTP/1.1, HTTP/2, HTTP/3, TLS,
 static files, upstream proxying, caching, compression, FastCGI, uWSGI, SCGI,
 gRPC, and TCP/UDP stream proxying.
 
-> The current version is `0.2.1` and remains under active development. Starling
+> The current version is `0.2.2` and remains under active development. Starling
 > does not claim full Nginx module coverage. Before production use, validate
 > your actual configuration with `-t` and run integration tests.
 
@@ -71,7 +71,7 @@ sudo apt-get install musl-tools  # Debian/Ubuntu
 CC_x86_64_unknown_linux_musl=musl-gcc \
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
 cargo build --release --locked --target x86_64-unknown-linux-musl
-scripts/package-release.sh --version 0.2.1 --target x86_64-unknown-linux-musl
+scripts/package-release.sh --version 0.2.2 --target x86_64-unknown-linux-musl
 ```
 
 Run the tests:
