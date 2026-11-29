@@ -50,15 +50,24 @@ pub(super) fn open_cached(
 }
 
 fn open_uncached(path: &Path) -> io::Result<(CachedOpenFile, Metadata)> {
+    Ok(open_file(path)?.into_response())
+}
+
+fn open_file(path: &Path) -> io::Result<OpenedFile> {
     let file = open_static_file(path)?;
     let metadata = file.metadata()?;
-    if metadata.len() <= MAX_CACHED_FILE_SIZE {
-        return Ok((
-            CachedOpenFile::Memory(read_small_file(file, metadata.len())?),
+    if metadata.is_file() && metadata.len() <= MAX_CACHED_FILE_SIZE {
+        return Ok(OpenedFile {
+            body: Some(read_small_file(file, metadata.len())?),
+            file: None,
             metadata,
-        ));
+        });
     }
-    Ok((CachedOpenFile::File(file), metadata))
+    Ok(OpenedFile {
+        body: None,
+        file: Some(file),
+        metadata,
+    })
 }
 
 fn open_static_file(path: &Path) -> io::Result<File> {
@@ -72,12 +81,31 @@ fn open_static_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+struct OpenedFile {
+    body: Option<Vec<u8>>,
+    file: Option<File>,
+    metadata: Metadata,
+}
+
+impl OpenedFile {
+    fn into_response(self) -> (CachedOpenFile, Metadata) {
+        let response = match (self.body, self.file) {
+            (Some(body), _) => CachedOpenFile::Memory(body),
+            (None, Some(file)) => CachedOpenFile::File(file),
+            (None, None) => CachedOpenFile::Memory(Vec::new()),
+        };
+        (response, self.metadata)
+    }
+}
+
 struct OpenFileCache {
     last_used: Instant,
     max: usize,
     inactive: Duration,
     min_uses: usize,
     valid: Duration,
+    errors: bool,
+    events: bool,
     files: HashMap<PathBuf, CachedFile>,
 }
 
@@ -89,6 +117,8 @@ impl OpenFileCache {
             inactive: config.inactive,
             min_uses: config.min_uses,
             valid: config.valid,
+            errors: config.errors,
+            events: config.events,
             files: HashMap::new(),
         }
     }
@@ -98,6 +128,8 @@ impl OpenFileCache {
             && self.inactive == config.inactive
             && self.min_uses == config.min_uses
             && self.valid == config.valid
+            && self.errors == config.errors
+            && self.events == config.events
     }
 
     fn open(&mut self, path: &Path) -> io::Result<(CachedOpenFile, Metadata)> {
@@ -105,41 +137,159 @@ impl OpenFileCache {
         self.last_used = now;
         self.expire_inactive(now);
 
-        if let Some(cached) = self.files.get_mut(path) {
+        if let Some(mut cached) = self.files.remove(path) {
             cached.uses = cached.uses.saturating_add(1);
             cached.last_used = now;
-            if self.valid.is_zero() || now.duration_since(cached.last_validated) >= self.valid {
-                if !cached.revalidate(path)? {
-                    self.files.remove(path);
-                    return open_uncached(path);
-                }
-                cached.last_validated = now;
-            }
-            return Ok((
-                CachedOpenFile::Memory(cached.body.clone()),
-                cached.metadata.clone(),
-            ));
+            return self.open_existing(path, cached, now);
         }
 
-        let file = open_static_file(path)?;
-        let metadata = file.metadata()?;
-        if metadata.len() > MAX_CACHED_FILE_SIZE {
-            return Ok((CachedOpenFile::File(file), metadata));
+        let opened = match open_file(path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.cache_error(path, &error, now);
+                return Err(error);
+            }
+        };
+        let cached = self.cached_from_opened(&opened, now, 1);
+        let response = opened.into_response();
+        self.insert(path.to_path_buf(), cached, now);
+        Ok(response)
+    }
+
+    fn open_existing(
+        &mut self,
+        path: &Path,
+        mut cached: CachedFile,
+        now: Instant,
+    ) -> io::Result<(CachedOpenFile, Metadata)> {
+        if let Some(error) = cached.error {
+            if !self.valid.is_zero() && now.duration_since(cached.last_validated) < self.valid {
+                self.files.insert(path.to_path_buf(), cached);
+                return Err(error.to_io_error());
+            }
+            return self.open_after_error(path, cached, now);
         }
-        let body = read_small_file(file, metadata.len())?;
-        self.make_room();
-        self.files.insert(
+
+        let should_revalidate =
+            self.valid.is_zero() || now.duration_since(cached.last_validated) >= self.valid;
+        if should_revalidate {
+            match std::fs::metadata(path) {
+                Ok(metadata) => {
+                    let identity = FileIdentity::from_metadata(&metadata);
+                    cached.last_validated = now;
+                    if cached.identity.as_ref() != Some(&identity) {
+                        return self.open_changed(path, cached, now);
+                    }
+                    cached.metadata = Some(metadata);
+                }
+                Err(error) => return self.handle_open_error(path, cached, error, now),
+            }
+        }
+
+        if let Some(body) = &cached.body {
+            let metadata = cached
+                .metadata
+                .clone()
+                .expect("body-backed open file cache entries retain metadata");
+            let response = CachedOpenFile::Memory(body.clone());
+            self.files.insert(path.to_path_buf(), cached);
+            return Ok((response, metadata));
+        }
+
+        let opened = match open_file(path) {
+            Ok(opened) => opened,
+            Err(error) => return self.handle_open_error(path, cached, error, now),
+        };
+        self.finish_opened(path, cached, opened, now)
+    }
+
+    fn open_after_error(
+        &mut self,
+        path: &Path,
+        cached: CachedFile,
+        now: Instant,
+    ) -> io::Result<(CachedOpenFile, Metadata)> {
+        match open_file(path) {
+            Ok(opened) => self.finish_opened(path, cached, opened, now),
+            Err(error) => {
+                let cached = CachedFile::from_error(&error, now, cached.uses);
+                self.files.insert(path.to_path_buf(), cached);
+                Err(error)
+            }
+        }
+    }
+
+    fn open_changed(
+        &mut self,
+        path: &Path,
+        cached: CachedFile,
+        now: Instant,
+    ) -> io::Result<(CachedOpenFile, Metadata)> {
+        match open_file(path) {
+            Ok(opened) => self.finish_opened(path, cached, opened, now),
+            Err(error) => self.handle_open_error(path, cached, error, now),
+        }
+    }
+
+    fn finish_opened(
+        &mut self,
+        path: &Path,
+        mut cached: CachedFile,
+        opened: OpenedFile,
+        now: Instant,
+    ) -> io::Result<(CachedOpenFile, Metadata)> {
+        let retained = self.cached_from_opened(&opened, now, cached.uses);
+        cached.metadata = retained.metadata;
+        cached.identity = retained.identity;
+        cached.body = retained.body;
+        cached.error = None;
+        cached.last_validated = now;
+        let response = opened.into_response();
+        self.files.insert(path.to_path_buf(), cached);
+        Ok(response)
+    }
+
+    fn handle_open_error(
+        &mut self,
+        path: &Path,
+        cached: CachedFile,
+        error: io::Error,
+        now: Instant,
+    ) -> io::Result<(CachedOpenFile, Metadata)> {
+        if self.errors {
+            let cached = CachedFile::from_error(&error, now, cached.uses);
+            self.files.insert(path.to_path_buf(), cached);
+        }
+        Err(error)
+    }
+
+    fn cached_from_opened(&self, opened: &OpenedFile, now: Instant, uses: u64) -> CachedFile {
+        let retain_body = uses >= self.min_uses as u64;
+        CachedFile {
+            body: opened.body.clone().filter(|_| retain_body),
+            identity: Some(FileIdentity::from_metadata(&opened.metadata)),
+            metadata: Some(opened.metadata.clone()),
+            error: None,
+            last_used: now,
+            last_validated: now,
+            uses,
+        }
+    }
+
+    fn cache_error(&mut self, path: &Path, error: &io::Error, now: Instant) {
+        if !self.errors {
+            return;
+        }
+        self.insert(
             path.to_path_buf(),
-            CachedFile {
-                body: body.clone(),
-                identity: FileIdentity::from_metadata(&metadata),
-                metadata: metadata.clone(),
-                last_used: now,
-                last_validated: now,
-                uses: 1,
-            },
+            CachedFile::from_error(error, now, 1),
+            now,
         );
-        Ok((CachedOpenFile::Memory(body), metadata))
+    }
+
+    fn insert(&mut self, path: PathBuf, file: CachedFile, now: Instant) {
+        self.make_room(now);
+        self.files.insert(path, file);
     }
 
     fn expire_inactive(&mut self, now: Instant) {
@@ -148,7 +298,7 @@ impl OpenFileCache {
             .retain(|_, file| now.duration_since(file.last_used) <= inactive);
     }
 
-    fn make_room(&mut self) {
+    fn make_room(&mut self, now: Instant) {
         while self.files.len() >= self.max {
             let oldest = self
                 .files
@@ -160,6 +310,7 @@ impl OpenFileCache {
             };
             self.files.remove(&oldest);
         }
+        self.last_used = now;
     }
 }
 
@@ -170,27 +321,48 @@ fn read_small_file(file: File, length: u64) -> io::Result<Vec<u8>> {
 }
 
 struct CachedFile {
-    body: Vec<u8>,
-    identity: FileIdentity,
-    metadata: Metadata,
+    body: Option<Vec<u8>>,
+    identity: Option<FileIdentity>,
+    metadata: Option<Metadata>,
+    error: Option<CachedError>,
     last_used: Instant,
     last_validated: Instant,
     uses: u64,
 }
 
 impl CachedFile {
-    fn revalidate(&mut self, path: &Path) -> io::Result<bool> {
-        let metadata = std::fs::metadata(path)?;
-        let identity = FileIdentity::from_metadata(&metadata);
-        if metadata.len() > MAX_CACHED_FILE_SIZE {
-            return Ok(false);
+    fn from_error(error: &io::Error, now: Instant, uses: u64) -> Self {
+        Self {
+            body: None,
+            identity: None,
+            metadata: None,
+            error: Some(CachedError::new(error)),
+            last_used: now,
+            last_validated: now,
+            uses,
         }
-        if identity != self.identity {
-            self.body = read_small_file(open_static_file(path)?, metadata.len())?;
-            self.identity = identity;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedError {
+    kind: io::ErrorKind,
+    raw_os_error: Option<i32>,
+}
+
+impl CachedError {
+    fn new(error: &io::Error) -> Self {
+        Self {
+            kind: error.kind(),
+            raw_os_error: error.raw_os_error(),
         }
-        self.metadata = metadata;
-        Ok(true)
+    }
+
+    fn to_io_error(self) -> io::Error {
+        self.raw_os_error.map_or_else(
+            || io::Error::new(self.kind, "cached file open failure"),
+            io::Error::from_raw_os_error,
+        )
     }
 }
 
@@ -300,6 +472,46 @@ mod tests {
         let (file, metadata) = open_cached(&path, &config).unwrap();
         assert_eq!(read_body(file), b"second");
         assert_eq!(metadata.len(), 6);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn min_uses_delays_retaining_the_file_contents() {
+        let path = temp_file("first");
+        let mut config = (*config(Duration::from_secs(60))).clone();
+        config.min_uses = 2;
+        let config = Arc::new(config);
+
+        let (first, _) = open_cached(&path, &config).unwrap();
+        assert_eq!(read_body(first), b"first");
+        std::fs::write(&path, "second").unwrap();
+
+        let (second, _) = open_cached(&path, &config).unwrap();
+        assert_eq!(read_body(second), b"second");
+        std::fs::write(&path, "third").unwrap();
+
+        let (third, _) = open_cached(&path, &config).unwrap();
+        assert_eq!(read_body(third), b"second");
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn caches_open_errors_only_when_enabled() {
+        let path = temp_file("first");
+        std::fs::remove_file(&path).unwrap();
+
+        let mut caching = (*config(Duration::from_secs(60))).clone();
+        caching.errors = true;
+        let caching = Arc::new(caching);
+        assert!(open_cached(&path, &caching).is_err());
+        std::fs::write(&path, "second").unwrap();
+        assert!(open_cached(&path, &caching).is_err());
+
+        let uncached = config(Duration::from_secs(60));
+        let (file, _) = open_cached(&path, &uncached).unwrap();
+        assert_eq!(read_body(file), b"second");
 
         let _ = std::fs::remove_file(path);
     }
