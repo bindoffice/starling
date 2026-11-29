@@ -2,62 +2,75 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Starling 是一个使用 Rust 编写的 Nginx 兼容 Web 服务器、四层反向代理与邮件
-代理。它直接读取 Nginx 风格配置，并保留 `nginx` 风格的命令行、PID、信号和
-配置重载方式。
+Starling 是一个使用 Rust 编写的 Nginx 兼容服务器，覆盖 Web 服务、四层（Stream）
+反向代理和邮件代理。它直接读取 Nginx 风格配置，并保留 `nginx` 风格的命令行、
+PID、信号与配置重载方式。
+
+> 当前版本 `0.2.3`，仍在持续开发。Starling 不声称覆盖 Nginx 全部模块；生产
+> 使用前请用实际配置执行 `-t` 并完成集成验证。
 
 项目目标不是简单复刻接口，而是在 Rust/Tokio 异步运行时上实现一套可维护、
-可验证、兼容常见 Nginx 配置的服务器核心，包括 HTTP/1.1、HTTP/2、HTTP/3、
-TLS、静态文件、上游代理、缓存、压缩、FastCGI、uWSGI、SCGI、gRPC 和
-TCP/UDP stream 代理。
+可验证、兼容常见 Nginx 配置的服务器核心。完整功能与兼容性边界见
+[FEATURES.md](FEATURES.md)。
 
-> 当前版本为 `0.2.3`，仍处于持续开发阶段。Starling 不声称覆盖 Nginx
-> 全部模块，生产使用前应使用实际配置执行 `-t` 并进行集成验证。
+## 目录
 
-## 核心能力
+- [核心特性](#核心特性)
+- [快速开始](#快速开始)
+- [自动 HTTPS](#自动-https)
+- [文档](#文档)
+- [兼容性与限制](#兼容性与限制)
+- [性能基线](#性能基线)
+- [开发与测试](#开发与测试)
+- [许可证](#许可证)
 
-- **自动 HTTPS**：默认开启，自动生成本地开发证书；公网域名通过 ACME
-  自动申请和续期，支持 HTTP-01 与通用 DNS-01 hook，通配符域名可使用
-  DNS-01。
-- **Nginx 风格配置**：支持引号、变量、嵌套块、`include`、`map`、
-  `geo`、`split_clients`、location、rewrite、if 和多级作用域继承。
-- **现代 HTTP**：HTTP/1.0、HTTP/1.1、HTTP/2、HTTP/3/QUIC、TLS ALPN、
-  keep-alive、chunked、trailer、PROXY protocol v1/v2 和
-  `Expect: 100-continue`。
-- **静态与内容处理**：静态文件、Range、autoindex、gzip/gunzip、
-  `try_files`、`error_page`、SSI、响应替换、WebDAV 和用户 ID。
-- **反向代理与网关**：HTTP/HTTPS upstream、gRPC、FastCGI、uWSGI、
-  SCGI、Memcached、负载均衡、重试、连接复用和动态上游变量。
-- **缓存与流式处理**：代理/CGI 磁盘缓存、stale/background update、
-  请求和响应缓冲、临时文件、Range 和背压式流式正文转发。
-- **访问与安全**：Basic Auth、子请求鉴权、allow/deny、限流、防盗链、
-  URL 签名、客户端 TLS 证书、CRL 和 OCSP Stapling。
-- **Stream 代理**：TCP、UDP、UNIX socket、TLS 终止、SNI 路由、
-  PROXY protocol、连接限流和半关闭控制。
-- **邮件代理**：SMTP、POP3、IMAP 的 `mail {}` 配置、`auth_http` 认证、
-  STARTTLS/隐式 TLS、客户端证书、PROXY protocol 和上游会话桥接。
+## 核心特性
 
+- **Nginx 风格配置**：支持引号、变量、嵌套块、`include`、`map`、`geo`、
+  `split_clients`、`location`、`rewrite`、`if` 与多级作用域继承；保留
+  `nginx` 风格的 CLI、PID、信号和 reload。
+- **现代 HTTP 与 TLS**：HTTP/1.0、HTTP/1.1、HTTP/2、HTTP/3/QUIC、TLS ALPN、
+  keep-alive、chunked、trailer、PROXY protocol v1/v2、`Expect: 100-continue`。
+- **静态与内容处理**：静态文件、Range、autoindex、gzip/gunzip、`try_files`、
+  `error_page`、SSI、响应替换、WebDAV、用户 ID。
+- **反向代理与网关**：HTTP/HTTPS upstream、gRPC、FastCGI、uWSGI、SCGI、
+  Memcached、负载均衡、重试、连接复用、动态上游变量。
+- **缓存与流式处理**：代理/CGI 磁盘缓存、stale/background update、请求/响应
+  缓冲、临时文件、Range、背压式流式正文转发。
+- **访问与安全**：Basic Auth、子请求鉴权、allow/deny、限流、防盗链、URL 签名、
+  客户端 TLS 证书、CRL、OCSP Stapling。
+- **Stream 与邮件代理**：TCP/UDP/UNIX socket、TLS 终止、SNI 路由、PROXY
+  protocol、连接限流与半关闭控制；SMTP/POP3/IMAP `mail {}` 配置、`auth_http`
+  认证、STARTTLS/隐式 TLS。
+- **自动 HTTPS**：默认开启，自动生成本地开发证书；公网域名通过 ACME 自动申请
+  与续期，支持 HTTP-01 和通用 DNS-01 hook，通配符域名使用 DNS-01。
+- **可扩展 content handler**：内置 WASM、JavaScript（Boa）与 Rhai；当前主要
+  支持 content handler，过滤/流式/进程隔离模式仍受限，见
+  [docs/wasm.md](docs/wasm.md) 与 [docs/script.md](docs/script.md)。
 
 ## 快速开始
 
+### 环境要求
+
+- 支持 Rust 2024 Edition 的 Rust 工具链。
+- Linux 发布构建可选 musl 静态目标，不依赖 glibc 与 OpenSSL。
+
 ### 构建
 
-需要支持 Rust 2024 Edition 的 Rust 工具链。
-
 ```bash
-cargo build --release
+cargo build --release --locked
 ```
 
-生成的可执行文件位于：
+生成的可执行文件：
 
 ```text
 target/release/starling
 ```
 
-TLS、证书加载与验证、OCSP 以及自动 HTTPS/ACME 均使用纯 Rust 实现，
-发布二进制不依赖 OpenSSL、`libssl` 或 `libcrypto`。Linux 发布包使用
-`x86_64-unknown-linux-musl` 或 `aarch64-unknown-linux-musl` 目标，
-同时避免依赖构建机器的 glibc 版本：
+TLS、证书加载与验证、OCSP 以及自动 HTTPS/ACME 均使用纯 Rust 实现，发布二进制
+不依赖 OpenSSL、`libssl` 或 `libcrypto`。
+
+可选 musl 静态构建：
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
@@ -76,24 +89,27 @@ cargo test --all-targets
 
 ### 最小配置
 
+```bash
+mkdir -p conf
+```
+
 创建 `conf/nginx.conf`：
 
 ```nginx
-auto_https off;
-
+auto_https off;   # Starling 扩展指令；Nginx 原生无此指令
 events {}
-
 http {
     server {
         listen 127.0.0.1:8080;
         server_name localhost;
-
         location / {
             return 200 "hello from Starling\n";
         }
     }
 }
 ```
+
+> 除 `auto_https` 外，其余配置保持 Nginx 风格，可直接参考 Nginx 文档。
 
 ### 校验并启动
 
@@ -102,29 +118,31 @@ http {
 ./target/release/starling -p "$PWD" -c conf/nginx.conf -g 'daemon off;'
 ```
 
-另一个终端访问：
+另一个终端验证：
 
 ```bash
 curl http://127.0.0.1:8080/
 ```
 
-### 启用自动 HTTPS
+## 自动 HTTPS
 
-当 server 监听默认 `http_port=80` 时，可以省略 `auto_https` 指令。
-Starling 会默认增加 HTTPS 监听，并为公网普通域名使用 HTTP-01：
+`auto_https` 是 Starling 扩展指令，默认开启。当 server 监听默认 `http_port=80`
+时可以省略该指令；Starling 会默认增加 HTTPS 监听，并为公网普通域名使用 HTTP-01。
+
+### HTTP-01（普通域名）
+
+前置条件：域名 DNS 已指向本机，80/443 可从公网访问，监听 80/443 需要 root 或
+`CAP_NET_BIND_SERVICE`。
 
 ```nginx
 auto_https on
     email=admin@your-domain.com
     challenge=http-01;
-
 events {}
-
 http {
     server {
         listen 80;
         server_name your-domain.com www.your-domain.com;
-
         location / {
             return 200 "automatic HTTPS\n";
         }
@@ -132,7 +150,7 @@ http {
 }
 ```
 
-需要公网通配符证书时使用 DNS-01：
+### DNS-01（通配符域名）
 
 ```nginx
 auto_https on
@@ -140,9 +158,7 @@ auto_https on
     challenge=dns-01
     dns_hook=/usr/local/libexec/starling-dns-hook
     dns_propagation_delay=30s;
-
 events {}
-
 http {
     server {
         listen 80;
@@ -151,56 +167,83 @@ http {
 }
 ```
 
-完整的 DNS hook 契约、配置项和排障说明见
-[docs/auto-https.md](docs/auto-https.md)。
+完整 DNS hook 契约、配置项与排障说明见 [docs/auto-https.md](docs/auto-https.md)。
 
 ## 文档
 
-- [FEATURES.md](FEATURES.md)：已实现功能、构建运行、配置示例、兼容性边界
-  和完整代码结构说明。
+- [FEATURES.md](FEATURES.md)：已实现功能、构建运行、配置示例、兼容性边界与
+  完整代码结构。
 - [docs/module-overview.md](docs/module-overview.md)：模块职责、请求处理主链路
-  和运行时配置切换机制。
+  与运行时配置切换机制。
 - [docs/auto-https.md](docs/auto-https.md)：自动 HTTPS、本地 CA、HTTP-01、
-  DNS-01 hook、证书续期和排障。
+  DNS-01 hook、证书续期与排障。
 - [docs/wasm.md](docs/wasm.md)：WASM content handler 配置、资源限制、
-  core module ABI v1 和最小示例。
-- [docs/script.md](docs/script.md)：内置 JavaScript（Boa）和 Rhai content
-  handler、脚本接口、限制及多语言扩展方式。
+  core module ABI v1 与最小示例。
+- [docs/script.md](docs/script.md)：内置 JavaScript（Boa）与 Rhai content
+  handler、脚本接口、限制与多语言扩展方式。
 - [docs/mail.md](docs/mail.md)：SMTP/POP3/IMAP 邮件代理、`auth_http` 契约、
-  TLS/STARTTLS、PROXY protocol 和配置示例。
+  TLS/STARTTLS、PROXY protocol 与配置示例。
 
-## 兼容性说明
+## 兼容性与限制
 
-Starling 以 Nginx 1.31.9 的配置和运行行为作为主要参考。HTTP/3 已提供
-`quinn` + `h3` 的初始实现，包括 `listen ... quic`、TLSv1.3/ALPN `h3`、
-请求/响应映射、流式请求正文、请求/响应 trailers、HTTP 103、HTTP/3
-客户端证书与 `ssl_ocsp`、自动 Alt-Svc 注入，以及 reload/ACME 续期时的
-QUIC server config 热更新；显式 `http3 off` 会关闭对应 QUIC listener。
-不同 QUIC 监听地址可各自持有 endpoint；新增、移除、重绑定 QUIC-only
-listener 以及 `http3 off` 后重新启用均可在 reload 中完成。配置
-`listen ... quic reuseport` 时每个 worker shard 建立独立 endpoint 和收包
-路径；未启用 `reuseport` 时仍由单个 shard 驱动。0-RTT 仍保持关闭。
-Nginx 1.31.5+ predicate locations 和 `open_file_cache` 的 `min_uses`、
-`open_file_cache_errors` 长尾语义已支持；`open_file_cache_events` 在当前
-平台按 Nginx 的 vnode 不可用路径回退到 `open_file_cache_valid` 周期检查。
-WASM 与脚本 content handler 已支持，
-过滤/流式/进程隔离模式仍受限；自动 HTTPS 已支持 HTTP-01 与 DNS-01，
-当前只缺 TLS-ALPN-01。原生多 worker master 模型和 C ABI 动态模块明确暂缓，
-其中 `load_module` 会接受并告警忽略。
+Starling 以 Nginx 1.31.9 的配置与运行行为作为主要参考。
 
-无法安全等价实现的配置会在 `-t` 阶段明确失败；仅为迁移保留的兼容入口可能
-被接受但忽略，部分会输出 `[warn]`。完整分类和逐项边界见
-[FEATURES.md](FEATURES.md#兼容性边界)。
+已支持的重点兼容项：
 
-## HTTP 性能基线
+- HTTP/3（`quinn` + `h3`）：`listen ... quic`、TLSv1.3/ALPN `h3`、请求/响应
+  映射、流式请求正文、trailers、HTTP 103、客户端证书、`ssl_ocsp`、自动
+  Alt-Svc 注入，以及 reload/ACME 续期时的 QUIC server config 热更新。
+- QUIC 监听可在 reload 中新增、移除、重绑定 QUIC-only listener；`http3 off`
+  可关闭对应 listener，之后可重新启用。
+- `listen ... quic reuseport` 时每个 worker shard 建立独立 endpoint 与收包路径；
+  未启用 `reuseport` 时由单个 shard 驱动。0-RTT 仍保持关闭。
+- Nginx 1.31.5+ predicate locations、`open_file_cache` 的 `min_uses`、
+  `open_file_cache_errors` 长尾语义已支持；`open_file_cache_events` 在不可用
+  平台回退到 `open_file_cache_valid` 周期检查。
+- WASM 与脚本 content handler 已支持；过滤/流式/进程隔离模式仍受限。
+- 自动 HTTPS 已支持 HTTP-01 与 DNS-01；TLS-ALPN-01 尚未实现。
 
-以下结果均来自同宿主机 loopback 对照，不是跨机器或公网基准。测试环境为
-AMD Ryzen 7 9700X（16 个逻辑 CPU）、Linux `7.0.0-44-generic`、16 GiB 内存。
-除协议差异外，两边都关闭 access log，并服务同一组静态文件。Nginx 使用本机
-源码构建的 `1.31.9 + OpenSSL 3.5.5`，同时启用 `--with-http_v2_module` 和
+明确暂缓或忽略：
+
+- 原生多 worker master 模型与 C ABI 动态模块暂缓；`load_module` 会接受并
+  告警忽略。
+- 无法安全等价实现的配置会在 `-t` 阶段明确失败；仅为迁移保留的兼容入口可能
+  被接受但忽略，部分输出 `[warn]`。
+
+完整分类与逐项边界见 [FEATURES.md](FEATURES.md#兼容性边界)。
+
+## 性能基线
+
+以下结果均来自同宿主机 loopback 对照，不是跨机器或公网基准。测试环境：
+AMD Ryzen 7 9700X（16 逻辑 CPU）、Linux `7.0.0-44-generic`、16 GiB 内存；
+两边均关闭 access log 并服务同一组静态文件。Nginx 使用本机源码构建的
+`1.31.9 + OpenSSL 3.5.5`，同时启用 `--with-http_v2_module` 与
 `--with-http_v3_module`。
 
-### HTTP/1.1 与 HTTP/2（h2c）
+可复现命令：
+
+```bash
+scripts/bench-compare.sh
+```
+
+HTTP/3 客户端示例位于 [examples/h3load.rs](examples/h3load.rs)：
+
+```bash
+cargo build --release --example h3load
+target/release/examples/h3load \
+  --addr 127.0.0.1:18443 \
+  --sni localhost \
+  --ca tests/fixtures/ca.crt \
+  --path /small \
+  --connections 8 \
+  --streams 16 \
+  --warmup 1 \
+  --duration 5 \
+  --rounds 3
+```
+
+<details>
+<summary>HTTP/1.1 与 HTTP/2（h2c）完整数据</summary>
 
 本组使用明文 TCP，以隔离 HTTP 协议栈开销；HTTP/2 采用 prior-knowledge `h2c`。
 HTTP/1.1 小响应使用 128 个连接，大响应使用 16 个连接，每组 3 轮、每轮 5 秒。
@@ -229,13 +272,10 @@ DATA，并用 `MSG_MORE` + `TCP_CORK` 合并帧头与正文；TLS、UNIX socket�
 平台或 `sendfile off` 会自动回退到内存读取路径。H1/H2 与 H3 使用不同传输栈，
 不能把某一协议的倍率直接外推到其他协议。
 
-可复现命令：
+</details>
 
-```bash
-scripts/bench-compare.sh
-```
-
-### HTTP/3/QUIC
+<details>
+<summary>HTTP/3/QUIC 完整数据</summary>
 
 Starling 使用 `quinn` + `h3`，Nginx 启用 `--with-http_v3_module`；两边均使用
 TLSv1.3 和 ALPN `h3`。小响应为 5 字节静态文件，使用 8 个 QUIC 连接、每连接
@@ -252,25 +292,19 @@ TLSv1.3 和 ALPN `h3`。小响应为 5 字节静态文件，使用 8 个 QUIC �
 
 这组数据体现的是两个实现不同的路径特征：小响应下 Nginx 的单核请求吞吐约为
 Starling 的 1.36 倍，但 Starling 的 p99 更低；8 MiB 下载下 Starling 的吞吐
-约为 Nginx 的 1.76 倍，p99 也明显更低。结果不能外推为公网、多 worker 或
-带丢包网络下的普遍结论。当前 Starling 只有显式启用 `reuseport` 时才为每个
-worker shard 建立独立 QUIC 收包路径；本表仍刻意固定为单 shard，尚未覆盖多
-shard UDP 分发。0-RTT 和长时间连接复用仍需后续专项测试。
+约为 Nginx 的 1.76 倍，p99 也明显更低。当前 Starling 只有显式启用 `reuseport`
+时才为每个 worker shard 建立独立 QUIC 收包路径；本表仍刻意固定为单 shard，
+尚未覆盖多 shard UDP 分发。0-RTT 和长时间连接复用仍需后续专项测试。
 
-可复现的客户端位于 [examples/h3load.rs](examples/h3load.rs)。示例命令：
+</details>
+
+以上结果不能外推为公网、多 worker 或带丢包网络下的普遍结论。
+
+## 开发与测试
 
 ```bash
-cargo build --release --example h3load
-target/release/examples/h3load \
-  --addr 127.0.0.1:18443 \
-  --sni localhost \
-  --ca tests/fixtures/ca.crt \
-  --path /small \
-  --connections 8 \
-  --streams 16 \
-  --warmup 1 \
-  --duration 5 \
-  --rounds 3
+cargo test --all-targets
+scripts/bench-compare.sh   # 性能对照，可选
 ```
 
 ## 许可证
