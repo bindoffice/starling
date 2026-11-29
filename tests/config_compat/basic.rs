@@ -266,3 +266,27 @@ fn rejects_proxy_pass_uri_in_non_prefix_locations() {
         let _ = fs::remove_dir_all(prefix);
     }
 }
+
+#[test]
+fn rejects_predicate_locations_until_supported() {
+    let prefix = temp_prefix();
+    fs::create_dir_all(prefix.join("conf")).unwrap();
+    let config_path = prefix.join("conf/nginx.conf");
+    fs::write(
+        &config_path,
+        "events {} http { server { location $arg_debug { return 204; } } }\n",
+    )
+    .unwrap();
+    let document = ConfigLoader::new(prefix.clone())
+        .load(&config_path)
+        .unwrap();
+    let error = compile(document, prefix.clone(), config_path).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("predicate locations are not supported"),
+        "unexpected error: {}",
+        error.message
+    );
+    let _ = fs::remove_dir_all(prefix);
+}

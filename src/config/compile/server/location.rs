@@ -55,6 +55,10 @@ pub(super) fn parse_location_matcher(directive: &Directive) -> ConfigResult<Loca
             Ok(LocationMatcher::Regex(regex))
         }
         [name] if name.starts_with('@') => Ok(LocationMatcher::Named(name.clone())),
+        [predicate] if predicate.starts_with('$') => Err(ConfigError::at(
+            directive.location.clone(),
+            "predicate locations are not supported",
+        )),
         [path] => Ok(LocationMatcher::Prefix(normalize_location_path(path))),
         _ => Err(ConfigError::at(
             directive.location.clone(),

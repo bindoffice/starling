@@ -2,9 +2,9 @@
 
 [简体中文](FEATURES.md) | [English](FEATURES.en.md)
 
-Starling 是一个用 Rust 实现的 Nginx 兼容 Web 服务器与四层反向代理。它直接读取
-Nginx 风格配置，并提供接近 `nginx` 的命令行、PID/信号、静态文件、HTTP 代理、
-TLS 与 stream 代理能力。
+Starling 是一个用 Rust 实现的 Nginx 兼容 Web 服务器、四层反向代理与邮件代理。
+它直接读取 Nginx 风格配置，并提供接近 `nginx` 的命令行、PID/信号、静态文件、
+HTTP 代理、TLS、stream 代理与 mail 代理能力。
 
 当前版本是可持续扩展的兼容实现，不声称覆盖 Nginx 全部模块。项目以
 `nginx-release-1.31.9/` 中的官方源码和默认配置作为行为参考。
@@ -39,6 +39,9 @@ TLS 与 stream 代理能力。
 - `config/compile/stream_pass.rs` 与 `server/stream/pass.rs`：stream `pass`
   的目标解析、本地监听匹配、透传计数和运行时重新分发，避免继续扩大
   `stream/tcp.rs`。
+- `config/compile/mail.rs`、`config/compile/model/mail.rs` 与 `server/mail/`：
+  `mail {}`/server 上下文、SMTP/POP3/IMAP 认证状态机、`auth_http` 客户端、
+  TLS/STARTTLS、PROXY protocol、反向 DNS、错误日志和上游会话桥接。
 - `config/compile/memcached.rs`、`config/compile/model/memcached.rs` 与
   `server/upstream/memcached/`：Memcached 指令解析、响应模型、协议编解码、
   KEY 转义、超时、命名 upstream keepalive 连接池和 next_upstream 重试分文件实现。
@@ -152,7 +155,7 @@ TLS 与 stream 代理能力。
 - Nginx 配置词法与语法：引号、注释、转义、变量、嵌套块和 `${var}`。
 - `include`：相对配置目录解析，支持 `*`、`?`、字符类和循环检测。
 - 配置上下文：`main`、`events`、`http`、`server`、`location`、`upstream`、
-  `if`、`stream`。
+  `if`、`stream`、`mail`。
 - CLI：`-t`、`-T`、`-q`、`-v`、`-V`、`-s`、`-p`、`-c`、`-e`、`-g`。
 - 进程：daemon、PID 文件、`stop`/`quit`/`reload`/`reopen` 信号；reload
   会重载配置、TLS 证书和 error log，监听 socket 变化需要重启。
@@ -213,8 +216,9 @@ TLS 与 stream 代理能力。
   使用新证书和 TLS 配置，已有连接不受影响。显式 `http3 off` 不会绑定 QUIC
   listener，reload 时移除的 QUIC listener 会关闭对应 endpoint。普通
   HTTP/1.1/HTTP/2 响应会自动添加 `Alt-Svc: h3=":<port>"; ma=86400`，已有
-  `Alt-Svc` 响应头时不会覆盖。当前单进程只建立一个 UDP endpoint，所有 QUIC
-  数据报由同一个 quinn endpoint driver 收发，0-RTT 关闭。
+  `Alt-Svc` 响应头时不会覆盖。每个不同的 QUIC 监听地址各自持有一个 endpoint；
+  reload 可以逐个更新现有 endpoint 的 server config，或单独关闭已移除的
+  endpoint。所有 UDP endpoint 当前固定由首个 worker shard 驱动，0-RTT 关闭。
 - PROXY protocol v1/v2：HTTP 与 stream 流式监听的 `listen ... proxy_protocol`，
   支持 v1 的 `TCP4`、`TCP6`、`UNKNOWN`，v2 的 IPv4/IPv6 地址头、TLV 及
   `LOCAL`/不支持命令的无地址语义，以及
@@ -222,6 +226,15 @@ TLS 与 stream 代理能力。
   `$proxy_protocol_server_addr`、`$proxy_protocol_server_port`；v2 TLV
   支持 `alpn`、`authority`、`unique_id`、`ssl`、`netns`、`ssl_*` 和
   `0xNN` 变量。
+- Mail 代理：`mail {}` 下的多 server、SMTP/POP3/IMAP 协议、TCP/UNIX socket
+  监听、`auth_http` 明文 HTTP 或 UNIX socket 认证、`plain`/`login`/`apop`/
+  `cram-md5`/`external`/`none` 认证方式、隐式 TLS 与 `starttls on|only`、
+  证书链/客户端证书/CRL、TLS session cache/tickets、`resolver` 反向 DNS、
+  `xclient`、`proxy_smtp_auth`、上游 `proxy_protocol`、PROXY header real IP、
+  `proxy_buffer`、协议 capabilities、客户端缓冲区、SMTP greeting delay、
+  `timeout`/`max_errors`/`proxy_timeout`、独立 `error_log`、reload 热切换和
+  原始邮件会话双向半关闭转发。完整配置和 `auth_http` 契约见
+  [docs/mail.md](docs/mail.md)。
 - 静态文件：`root`、`alias`、`index`、目录重定向、autoindex 及
   `autoindex_format html|json|jsonp|xml`、单区间与
   `multipart/byteranges` 多区间 Range、`max_ranges`、
@@ -786,104 +799,131 @@ stream {
 
 ## 兼容性边界
 
-以下能力尚未完成，配置中会明确报错而不是静默运行错误行为：
+Starling 不是 Nginx 二进制模块或 ABI 兼容层。兼容性状态需要分开理解：
 
-- HTTP/3/QUIC 初始实现边界：响应 trailers、自动 Alt-Svc 注入、QUIC
-  endpoint 的 server config reload/ACME 热更新和移除 QUIC listener 已支持；
-  请求/响应 trailers、informational response、HTTP/3 客户端证书变量与
-  `ssl_ocsp` 集成也已支持；但尚无 0-RTT。新增 QUIC listener 或重绑定 UDP
-  地址仍需重启。UDP socket 当前只持有一个 endpoint；增加 Tokio worker
-  线程不会增加独立的 QUIC 收包路径。未显式配置 `http3` 时，
-  `listen ... quic` 继续隐式启用 HTTP/3；显式 `http3 off` 则不会创建 QUIC
-  listener。
+- 运行时功能缺口：目标语义尚未完整实现。
+- 接受但忽略：为迁移保留兼容入口，通常校验语法和参数；部分会告警，部分没有
+  运行时效果。
+- 明确拒绝：无法安全等价实现的行为在执行 `starling -t` 时失败。
+- Nginx 对齐边界：Nginx 本身不提供、已经移除或采用不同运行模型的行为。
+- 明确暂缓或不做：不属于当前兼容路线，但仍提供可预测的配置诊断或忽略行为。
+
+### 运行时功能缺口
+
+- HTTP/3/QUIC 运行时缺口：响应/请求 trailers、informational response、自动
+  Alt-Svc 注入、HTTP/3 客户端证书变量和 `ssl_ocsp` 集成已支持；每个不同
+  QUIC 监听地址可持有独立 endpoint，reload 可热更新已存在 endpoint 的
+  TLS/证书/server config，并关闭已移除的 endpoint。新增 QUIC listener、
+  重绑定现有 UDP 地址，或把已通过 `http3 off` 关闭的地址重新启用，仍需重启。
+  所有 UDP endpoint 固定绑定到首个 worker shard，增加 Tokio worker 线程不会
+  增加独立的 QUIC 收包路径，多 worker/`SO_REUSEPORT` UDP 分发尚未实现；
+  0-RTT 仍关闭。未显式配置 `http3` 时，`listen ... quic` 继续隐式启用
+  HTTP/3；显式 `http3 off` 则不会创建 QUIC listener。
+- Nginx 1.31.5+ predicate locations 尚未实现，包括变量真值语义（空字符串和
+  `0` 为假）、顶层多个谓词首个命中优先、嵌套谓词与 exact/regex 优先级，以及
+  内部重定向后的谓词 location 重匹配。当前 `location $arg_x` 会在配置期明确
+  拒绝，避免被误当作字面前缀路径；后续再实现完整谓词语义。
+- `open_file_cache` 已实现基础文件复用，但仍缺少完整 Nginx 长尾语义：尚未
+  按 `min_uses` 决定是否进入缓存、缓存打开失败（`open_file_cache_errors`）
+  或写入事件日志（`open_file_cache_events`）；超过 64 KiB 的文件会绕过内容
+  缓存。
+- WASM 与脚本 content handler 已支持，但只覆盖 `content` 阶段、缓冲请求/
+  响应和 in-process 隔离。请求/响应过滤器、流式正文、component-model ABI
+  和进程隔离后端尚未实现，配置会明确拒绝；in-process 执行也不是严格的多租户
+  安全边界。详见
+  [docs/wasm.md](docs/wasm.md) 与 [docs/script.md](docs/script.md)。
+- 自动 HTTPS 已支持 HTTP-01 与 DNS-01，其中 DNS-01 支持公网通配符；当前只缺
+  TLS-ALPN-01。HTTP-01 不支持通配符域名，自动 HTTPS 指令只能在 `main`
+  上下文配置。详见
+  [docs/auto-https.md](docs/auto-https.md)。
+
+### 接受但忽略或仅部分生效
+
+这些兼容入口用于让标准 Nginx 配置通过迁移检查。它们会按 Nginx 约束校验参数，
+但不应假定产生与 Nginx 相同的底层调优或运行时行为：
+
 - 旧版 SSL/TLS 协议；rustls 仅支持 TLSv1.2 与 TLSv1.3。为兼容存量配置，
   `ssl_protocols` 中的 SSLv2、SSLv3、TLSv1、TLSv1.1 会与 TLSv1.2/TLSv1.3
   一起被接受，但 `-t` 和运行时错误日志会输出 `[warn]`，实际只启用
   TLSv1.2/TLSv1.3。如果列表中没有 TLSv1.2 或 TLSv1.3，配置仍会明确报错。
 - `ssl_ciphers`/`proxy_ssl_ciphers`/`grpc_ssl_ciphers`/`uwsgi_ssl_ciphers`
-  支持 rustls 提供的
-  ECDHE AEAD 套件及常用 OpenSSL 别名、排除和组合语法；常见 DHE、CBC/SHA
-  等依赖 OpenSSL 遗留算法的套件会被识别并从实际运行集合中省略，同时在 `-t`
-  和运行时错误日志输出 `[warn]`。如果最终没有任何 rustls 支持的套件，配置仍会
-  明确报错。
+  支持 rustls 提供的 ECDHE AEAD 套件及常用 OpenSSL 别名、排除和组合语法；
+  常见 DHE、CBC/SHA 等依赖 OpenSSL 遗留算法的套件会被识别并从实际运行集合
+  中省略，同时在 `-t` 和运行时错误日志输出 `[warn]`。如果最终没有任何
+  rustls 支持的套件，配置仍会明确报错。
+- HTTP/stream 上下文中的 `ssl_session_cache`、`ssl_session_timeout` 和
+  `ssl_session_tickets` 目前只保留配置入口，不改变会话复用策略；mail TLS
+  会应用这些设置。`ssl_dhparam`、`ssl_ecdh_curve`、`ssl_buffer_size` 和
+  `ssl_early_data on` 会被 rustls 后端忽略，并输出可操作告警。
+- Nginx 已废弃的 HTTP/2 push/timeout/limit 指令会按参数形式接受并输出
+  obsolete 告警，但不会恢复已移除的 server push 或覆盖当前 HTTP/2 运行时
+  参数。
+- socket、文件 I/O、zlib 和哈希表的兼容调优入口通常没有运行时效果，包括
+  `sendfile_max_chunk`、`subrequest_output_buffer_size`、`tcp_nopush`、
+  `gzip_buffers`、`gunzip_buffers`、`read_ahead`、`aio`、`aio_write`、
+  `directio`、`output_buffers`、`postpone_output`、`gzip_window`、
+  `gzip_hash`、`gzip_no_buffer`、`postpone_gzipping`、各类
+  `*_hash_max_size`/`*_hash_bucket_size`、`connection_pool_size`、
+  `request_pool_size`、`proxy_connection_drop` 和 `client_body_early_read`。
+- `send_lowat`、`proxy_send_lowat`、`fastcgi_send_lowat` 和
+  `tunnel_send_lowat` 会校验参数并输出当前 socket 后端不应用 `SO_SNDLOWAT`
+  的告警。`accept_filter=` 在没有 `SO_ACCEPTFILTER` 的平台上同样仅保留配置
+  兼容入口。
+- `ssl_certificate_cache`、`proxy_ssl_certificate_cache`、
+  `grpc_ssl_certificate_cache` 和 `uwsgi_ssl_certificate_cache` 会按 Nginx
+  参数形式校验，但不会控制 Starling 的证书加载；上游 `ClientConfig` 由内部
+  `ClientTlsConfigCache` 固定缓存最多 64 组，并在 reload 时清空。
+
+### 明确拒绝
+
+以下配置在执行 `starling -t` 时明确失败，避免静默运行错误行为：
+
 - `proxy_ssl_conf_command` 依赖 OpenSSL `SSL_CONF`，rustls 没有可安全等价的
   任意命令执行接口，因此配置期会明确报错；请改用 `proxy_ssl_protocols`、
   `proxy_ssl_ciphers` 等结构化指令。
 - `grpc_ssl_conf_command` 与 `proxy_ssl_conf_command` 相同，会明确报错；
   请改用 `grpc_ssl_protocols`、`grpc_ssl_ciphers`。
 - `uwsgi_ssl_conf_command` 同样依赖 OpenSSL `SSL_CONF`，配置期会明确报错；
-  请改用 `uwsgi_ssl_protocols`、`uwsgi_ssl_ciphers`。`uwsgi_ssl_certificate_cache`
-  目前仅保留配置兼容入口；上游 `ClientConfig` 的进程内复用由内部
-  `ClientTlsConfigCache` 负责，但不会读取该指令的 `max=`、`inactive=`、
-  `valid=` 或 `off` 参数。
-- `ssl_verify_client` 支持 `on`、`optional` 和 `optional_no_ca`，并支持通过
-  `ssl_crl` 检查客户端证书吊销状态；HTTP/stream 上游也支持
-  `proxy_ssl_crl`、`proxy_ssl_verify_depth`、`uwsgi_ssl_crl`/
-  `uwsgi_ssl_verify_depth` 和客户端证书。服务器及上游加密 PEM 私钥可分别通过
-  `ssl_password_file`、`proxy_ssl_password_file`、`uwsgi_ssl_password_file`
-  解锁。`ssl_stapling_verify on` 需要配置 `ssl_trusted_certificate`，否则
-  配置期报错。HTTP/3 客户端证书信息与 `ssl_ocsp` 在线检查已接入，运行时
-  边界见上文。
-- 下游 HTTP/2 支持 TLS ALPN 和明文 prior knowledge（`listen ... http2` 或
-  `http2 on`）。与 Nginx 1.31.9 一致，不支持 HTTP/1.1 `Upgrade: h2c`；HTTP/2
-  server push 自 Nginx 1.25.1 起已移除，相关旧指令只做兼容告警并忽略。启用 HTTP/2
-  的明文监听在未收到完整 HTTP/2 preface 时仍会回退到 HTTP/1.1。
-  HTTP proxy 上游的 `proxy_http_version 2` 与 gRPC upstream 支持明文
-  prior knowledge 和 TLS ALPN，并会按命名 upstream 的 `keepalive` 参数复用
-  HTTP/2 连接。`proxy_buffering off` 或 `X-Accel-Buffering: no` 的代理响应
-  可在请求头完成后立即返回，连接可继续承载并发 stream。普通 HTTP 代理在
-  `proxy_request_buffering off` 下会对 HTTP/1.1 与 HTTP/2 upstream 边读边转发
-  Content-Length 或 chunked 请求体；gRPC 在 `grpc_request_buffering off`、三类 CGI
-  网关在对应 `*_request_buffering off` 下复用同一请求体流式路径，入站 HTTP/2
-  请求体也已由 `H2BodyTask` 增量读取；对应 buffering 保持 `on` 时仍完整缓冲。
-  gRPC、FastCGI、uWSGI 与 SCGI 响应正文均已支持增量转发。
-- 动态模块 `load_module`。
-- mail 模块。
-- FastCGI 的高级缓存细节；基础转发、UNIX domain socket、磁盘缓存、
-  `fastcgi_keep_conn`、命名 upstream keepalive 复用及缓冲配置/响应头
-  上限和响应体临时文件已支持，其余高级指令目前仅保留配置兼容入口。
-- uWSGI/SCGI 的高级缓存细节和 keepalive；基础网关转发、UNIX domain
-  socket、uWSGI `suwsgi://` TLS、缓冲配置/响应头上限和响应体临时文件已支持，
-  FastCGI/uWSGI/SCGI 的 `*_cache_path`、`*_cache`、key/valid/methods/lock/
-  use_stale 等缓存配置已进入运行时，并支持查询、写入、304 刷新和 stale 回退。
-  三个 CGI 网关与 HTTP proxy 已支持响应头 hide/pass、`*_ignore_headers`
-  配置、`X-Accel-Redirect` 内部重定向、`X-Accel-Limit-Rate` 响应限速和
-  `X-Accel-Charset` 字符集覆盖。HTTP 代理缓存已按 Nginx 语义处理
-  `X-Accel-Expires`、`Expires`、`Cache-Control`、`Set-Cookie` 和 `Vary`；
-  `X-Accel-Buffering` 已改变运行时内存/临时文件缓冲策略；三类 CGI 网关在
-  `*_buffering off` 或 `X-Accel-Buffering: no` 下已接入逐块流式写回。
-  网关缓存与 store 可在逐块写回时通过 Tee 落盘；涉及 Range、错误页拦截或
-  正文改写过滤时仍回退完整缓冲，以保证响应重写语义。
-- Memcached 普通 `GET` 正文已按 `VALUE` 长度逐块写回，并在 `END` 校验成功
-  后归还 keepalive 连接；`HEAD`、Range 和正文改写过滤仍回退完整缓冲。
-- Nginx OSS 1.31.9 的 stream 模块本身不提供 `if` 和 `limit_req`；Starling
-  同样不把这两项作为 stream 兼容能力。基础 stream 访问日志、
-  `buffer=`/`flush=`/`gzip`/`if=` 及 syslog 目标已支持。
-- stream UDP 按客户端地址复用上游会话，支持多报文和多响应；UDP 上游 TLS
-  尚未实现。
-- Linux 监听 socket 支持 `reuseport`、`multipath`（MPTCP）、`fastopen=`、
-  `deferred`、`ipv6only=`、`rcvbuf=`/`sndbuf=` 与可调 `so_keepalive`；
-  FreeBSD 专用的 `setfib=` 会明确拒绝。`accept_filter=` 按 Nginx 在无
-  `SO_ACCEPTFILTER` 平台上的方式保留配置兼容入口，但不会改变 socket。
-  stream UDP 会拒绝 `backlog`、`fastopen`、`deferred`、`multipath`、
-  `so_keepalive` 等仅适用于面向连接 socket 的参数。
-- stream upstream 支持 `least_time connect|first_byte|last_byte [inflight]`。
-- Nginx rewrite 模块剩余边界（复杂 `if` 分支间完整模块 loc_conf 回退语义）
-  和 HTTP cache purge 扩展；cache loader 已支持冷启动扫描、校验、损坏条目
-  清理及 `keys_zone` 容量约束。
-- 原生的 master/多 worker 进程模型；当前使用一个 master 进程和 Tokio 多线程运行时。
+  请改用 `uwsgi_ssl_protocols`、`uwsgi_ssl_ciphers`。
+- `ssl_protocols` 最终不包含 TLSv1.2 或 TLSv1.3，或 `ssl_ciphers` 最终没有
+  任何 rustls 支持的套件时，配置会失败。
+- `proxy_bind`、`fastcgi_bind`、`uwsgi_bind`、`grpc_bind` 等上游绑定中的
+  `transparent` 会明确拒绝。
+- `gzip_disable degradation` 会明确拒绝；当前没有 Nginx 的 degradation
+  检测路径。
+- stream UDP 会拒绝 `backlog`、`fastopen`、`deferred`、`multipath`、
+  `so_keepalive` 等仅适用于面向连接 socket 的参数；FreeBSD 专用的
+  `setfib=` 也会明确拒绝。
+- `limit_except` 中除 Nginx 允许的模块组外，`grpc_pass`、`memcached_pass`、
+  `charset`、`post_action` 等指令会明确拒绝。
 
-可被配置解析但暂不改变行为的 socket 调优、缓存管理器参数和 SSL 参数会保留
-兼容入口。当前包括 `proxy_send_lowat`、`fastcgi_send_lowat`、`gzip_window`、
-`gzip_hash`、`gzip_no_buffer`、`postpone_gzipping`、`ssl_certificate_cache`、
-`proxy_ssl_certificate_cache`、`grpc_ssl_certificate_cache` 和
-`uwsgi_ssl_certificate_cache`；这些参数用于让标准 Nginx 配置通过迁移检查，
-参数形式会按 Nginx 约束校验，但不会改变 Starling 的 socket 或 zlib 缓冲策略。
-服务端证书只在启动或 reload 构建 TLS 配置时加载，因此 `ssl_certificate_cache`
-当前没有运行时效果；三个上游证书缓存指令也不会控制内部
-`ClientTlsConfigCache`，该缓存固定最多复用 64 组 `ClientConfig`，并在 reload
-时清空。`proxy_send_lowat` 和 `fastcgi_send_lowat` 还会在配置诊断中明确提示
-“不生效”，避免静默误判。
+### Nginx 对齐边界
+
+- 下游 HTTP/2 支持 TLS ALPN 和明文 prior knowledge，但与 Nginx 1.31.9
+  一致不支持 HTTP/1.1 `Upgrade: h2c`。HTTP/2 server push 自 Nginx 1.25.1
+  起已移除，旧指令只告警并忽略。
+- Nginx OSS 1.31.9 的 stream 模块本身不提供 `if` 和 `limit_req`；
+  Starling 同样不把这两项作为 stream 兼容能力。
+- Nginx 只为面向连接的 stream upstream 发起 TLS，UDP/DTLS 不实现 TLS。
+  Starling 同样接受可继承的 `proxy_ssl` 配置，但 UDP 上游保持明文。
+- HTTP cache purge 不属于 Nginx 核心模块；`proxy_cache_path ... purge=` 在
+  Nginx OSS 中也是非法参数，Starling 与其配置检查一致。
+- CGI 网关缓存与 store 可在逐块写回时通过 Tee 落盘；涉及 Range、错误页拦截
+  或正文改写过滤时仍回退完整缓冲，以保证响应重写语义。Memcached 的
+  `HEAD`、Range 和正文改写过滤也采用相同回退策略。
+
+当前 FastCGI/uWSGI/SCGI 已支持对应 `*_cache_path`、`*_cache`、key/valid/
+methods/lock/use_stale、`min_uses`、`max_range_offset`、revalidate 和
+background update 等缓存配置，并支持查询、写入、304 刷新和 stale 回退；
+stream upstream 也已支持 `least_time connect|first_byte|last_byte [inflight]`。
+
+### 明确暂缓或不做
+
+- 原生 master/多 worker `fork` 模型；当前继续使用一个 master 进程和多个 Tokio
+  runtime shard 共享监听与运行状态。
+- Nginx C ABI 动态模块：`load_module <path>` 会校验单参数，然后输出 `[warn]`
+  并忽略。该能力明确暂缓；扩展应优先使用静态 feature、WASM 或脚本处理器。
+
 生产部署前应使用目标配置执行 `-t`，并通过集成测试验证代理、TLS 和超时行为。
 
 ## 代码结构
@@ -904,6 +944,9 @@ stream {
 - `src/server/upstream/`：代理、gRPC、重试、负载均衡、连接 socket 参数与
   FastCGI/uWSGI/SCGI 网关。
 - `src/server/stream/`：stream 路由、访问控制、return、TCP/UDP 转发与日志。
+- `src/server/mail/`：SMTP/POP3/IMAP 认证状态机、`auth_http`、TLS/STARTTLS、
+  反向上游连接和邮件会话双向转发；配置解析位于
+  `src/config/compile/mail.rs` 与 `src/config/compile/model/mail.rs`。
 - `src/server/tls/`：HTTP/stream TLS 配置、证书加载和客户端证书校验。
 - `src/server/tls/ocsp/`：证书 issuer/AIA 解析、OCSP HTTP 获取、响应校验、
   共享 staple 状态和 `nextUpdate` 刷新循环；`src/server/resolver/` 提供带

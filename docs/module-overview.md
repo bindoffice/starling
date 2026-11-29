@@ -13,6 +13,7 @@ main.rs
         +- response    静态文件、错误页、过滤器、Range 和响应头
         +- upstream    代理、缓存、FastCGI/uWSGI/SCGI、gRPC、重试
         +- stream      TCP/UDP/UNIX stream 代理
+        +- mail        SMTP/POP3/IMAP 认证代理与 auth_http
         +- tls/http2/http3/auto_https/variables/limits
 ```
 
@@ -26,6 +27,7 @@ main.rs
 | `src/server/response/` | 静态文件、autoindex、错误页、条件请求、Range、gzip/gunzip、响应头/过滤器、WebDAV 和 userid。 |
 | `src/server/upstream/` | HTTP/HTTPS 反向代理、连接池、重试与负载均衡、磁盘缓存、流式转发、FastCGI/uWSGI/SCGI、gRPC 和 Memcached。 |
 | `src/server/stream/` | 四层 TCP/UDP/UNIX socket 代理、SNI 预读、PROXY protocol、TLS 终止、retry 和半关闭。 |
+| `src/server/mail/` | SMTP/POP3/IMAP 认证状态机、`auth_http`、TLS/STARTTLS、PROXY protocol、反向 DNS 和邮件会话双向转发。 |
 | `src/server/http2.rs`、`src/server/http3.rs` | HTTP/2 帧/流处理及 HTTP/3/QUIC 请求、正文和 trailer 映射。 |
 | `src/server/tls/`、`src/server/auto_https/` | TLS 证书与客户端校验、SNI/ALPN、ACME、本地 CA 和证书续期。 |
 | `src/server/variables/`、`src/server/limits.rs`、`src/server/resolver/` | Nginx 变量求值、map/geo 查询、连接限流、DNS 解析与缓存。 |

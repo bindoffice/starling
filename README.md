@@ -2,8 +2,8 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Starling 是一个使用 Rust 编写的 Nginx 兼容 Web 服务器与四层反向代理。
-它直接读取 Nginx 风格配置，并保留 `nginx` 风格的命令行、PID、信号和
+Starling 是一个使用 Rust 编写的 Nginx 兼容 Web 服务器、四层反向代理与邮件
+代理。它直接读取 Nginx 风格配置，并保留 `nginx` 风格的命令行、PID、信号和
 配置重载方式。
 
 项目目标不是简单复刻接口，而是在 Rust/Tokio 异步运行时上实现一套可维护、
@@ -34,6 +34,8 @@ TCP/UDP stream 代理。
   URL 签名、客户端 TLS 证书、CRL 和 OCSP Stapling。
 - **Stream 代理**：TCP、UDP、UNIX socket、TLS 终止、SNI 路由、
   PROXY protocol、连接限流和半关闭控制。
+- **邮件代理**：SMTP、POP3、IMAP 的 `mail {}` 配置、`auth_http` 认证、
+  STARTTLS/隐式 TLS、客户端证书、PROXY protocol 和上游会话桥接。
 
 
 ## 快速开始
@@ -164,6 +166,8 @@ http {
   core module ABI v1 和最小示例。
 - [docs/script.md](docs/script.md)：内置 JavaScript（Boa）和 Rhai content
   handler、脚本接口、限制及多语言扩展方式。
+- [docs/mail.md](docs/mail.md)：SMTP/POP3/IMAP 邮件代理、`auth_http` 契约、
+  TLS/STARTTLS、PROXY protocol 和配置示例。
 
 ## 兼容性说明
 
@@ -172,13 +176,18 @@ Starling 以 Nginx 1.31.9 的配置和运行行为作为主要参考。HTTP/3 �
 请求/响应映射、流式请求正文、请求/响应 trailers、HTTP 103、HTTP/3
 客户端证书与 `ssl_ocsp`、自动 Alt-Svc 注入，以及 reload/ACME 续期时的
 QUIC server config 热更新；显式 `http3 off` 会关闭对应 QUIC listener。
-当前仍不支持 0-RTT 和多 endpoint UDP 分发。单进程内的所有 QUIC 数据报经过
-一个 quinn endpoint driver，不会随 Tokio 线程数增加独立收包路径。
-其他明确边界包括动态模块、mail 模块、原生多 worker master 模型及部分
-Nginx 高级模块细节。
+不同 QUIC 监听地址可各自持有 endpoint，已存在 endpoint 可热更新，移除
+listener 也可热关闭；但新增 listener、重绑定 UDP 地址或重新启用仍需重启。
+当前仍不支持 0-RTT 和多 worker/`SO_REUSEPORT` UDP 分发，所有 QUIC
+endpoint 固定由首个 worker shard 驱动，不会随 Tokio 线程数增加独立收包路径。
+运行时缺口主要包括 Nginx 1.31.5+ predicate locations 和
+`open_file_cache` 完整长尾语义。WASM 与脚本 content handler 已支持，
+过滤/流式/进程隔离模式仍受限；自动 HTTPS 已支持 HTTP-01 与 DNS-01，
+当前只缺 TLS-ALPN-01。原生多 worker master 模型和 C ABI 动态模块明确暂缓，
+其中 `load_module` 会接受并告警忽略。
 
-配置中存在尚未实现的指令时，Starling 会尽量在配置检查阶段明确报错，
-而不是静默忽略并产生难以定位的运行时行为。具体边界见
+无法安全等价实现的配置会在 `-t` 阶段明确失败；仅为迁移保留的兼容入口可能
+被接受但忽略，部分会输出 `[warn]`。完整分类和逐项边界见
 [FEATURES.md](FEATURES.md#兼容性边界)。
 
 ## HTTP 性能基线
@@ -243,8 +252,8 @@ TLSv1.3 和 ALPN `h3`。小响应为 5 字节静态文件，使用 8 个 QUIC �
 Starling 的 1.36 倍，但 Starling 的 p99 更低；8 MiB 下载下 Starling 的吞吐
 约为 Nginx 的 1.76 倍，p99 也明显更低。结果不能外推为公网、多 worker 或
 带丢包网络下的普遍结论。当前 Starling 的 QUIC endpoint 只接入第一个 worker
-shard，因此本表刻意固定为单 shard；多 endpoint UDP 分发、0-RTT
-和长时间连接复用仍需后续专项测试。
+shard；不同监听地址会分别创建 endpoint，但都由该 shard 驱动，因此本表刻意
+固定为单 shard。多 worker UDP 分发、0-RTT 和长时间连接复用仍需后续专项测试。
 
 可复现的客户端位于 [examples/h3load.rs](examples/h3load.rs)。示例命令：
 

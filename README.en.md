@@ -2,9 +2,10 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Starling is an Nginx-compatible web server and Layer 4 reverse proxy written in
-Rust. It reads Nginx-style configuration directly and preserves the familiar
-`nginx` command line, PID file, signal, and configuration reload behavior.
+Starling is an Nginx-compatible web server, Layer 4 reverse proxy, and mail
+proxy written in Rust. It reads Nginx-style configuration directly and
+preserves the familiar `nginx` command line, PID file, signal, and
+configuration reload behavior.
 
 The goal is not merely to reproduce an interface, but to build a maintainable,
 testable server core on the Rust/Tokio asynchronous runtime that is compatible
@@ -41,6 +42,9 @@ gRPC, and TCP/UDP stream proxying.
   certificates, CRL checks, and OCSP Stapling.
 - **Stream proxying**: TCP, UDP, UNIX sockets, TLS termination, SNI routing,
   PROXY protocol, connection limits, and half-close control.
+- **Mail proxying**: SMTP, POP3, and IMAP through `mail {}`, `auth_http`
+  authentication, STARTTLS/implicit TLS, client certificates, PROXY protocol,
+  and upstream session bridging.
 
 
 ## Quick Start
@@ -175,6 +179,9 @@ contract, configuration options, and troubleshooting guidance.
   resource limits, core module ABI v1, and a minimal example.
 - [docs/script.en.md](docs/script.en.md): built-in JavaScript (Boa) and Rhai
   content handlers, handler contract, limits, and adding languages.
+- [docs/mail.en.md](docs/mail.en.md): SMTP/POP3/IMAP mail proxying, the
+  `auth_http` contract, TLS/STARTTLS, PROXY protocol, and configuration
+  examples.
 
 ## Compatibility Notes
 
@@ -184,17 +191,25 @@ Starling primarily targets the configuration and runtime behavior of Nginx
 request bodies, request/response trailers, HTTP 103, HTTP/3 client
 certificates and `ssl_ocsp`, automatic Alt-Svc injection, and QUIC
 server-config hot reload during reload/ACME renewal; explicit `http3 off`
-closes the corresponding QUIC listener. It does not yet support 0-RTT or
-multi-endpoint UDP distribution. All QUIC datagrams in the single-process
-runtime go through one quinn endpoint driver; adding Tokio threads does not
-create independent receive paths. Other explicit boundaries include dynamic
-modules, the mail module, the native multi-worker master model, and some
-advanced Nginx module details.
+closes the corresponding QUIC listener. Distinct QUIC listen addresses can own
+separate endpoints; existing endpoints can be hot-updated and removed
+listeners can be closed without a restart. Adding a listener, rebinding a UDP
+address, or re-enabling one still requires a restart. It does not yet support
+0-RTT or multi-worker/`SO_REUSEPORT` UDP distribution; all QUIC endpoints are
+driven by the first worker shard, and adding Tokio threads does not create
+independent receive paths. Runtime gaps are mainly Nginx 1.31.5+ predicate
+locations and full `open_file_cache` long-tail semantics. WASM and script
+content handlers are supported, while filter/streaming/process-isolation modes
+remain limited; Automatic HTTPS supports HTTP-01 and DNS-01, with only
+TLS-ALPN-01 missing. The native multi-worker master model and C ABI dynamic
+modules are explicitly deferred; `load_module` is accepted with a warning and
+ignored.
 
-When a configuration contains an unimplemented directive, Starling reports a
-clear error during configuration validation whenever possible instead of
-silently ignoring it and producing hard-to-diagnose runtime behavior. See
-[FEATURES.en.md](FEATURES.en.md#compatibility-boundaries) for details.
+Configuration that cannot be safely emulated fails during `-t`; migration-only
+compatibility entries may instead be accepted and ignored, with `[warn]` for
+entries where silent behavior would be misleading. See
+[FEATURES.en.md](FEATURES.en.md#compatibility-boundaries) for the complete
+classification and per-item boundaries.
 
 ## HTTP Performance Baseline
 
@@ -268,9 +283,10 @@ single-core request throughput is about 1.36x Starling, but Starling has lower
 p99 latency. For 8 MiB downloads, Starling throughput is about 1.76x Nginx and
 p99 is also substantially lower. The results do not generalize to public
 networks, multiple processes, or lossy links. The current Starling QUIC
-endpoint uses one receive driver in the single-process runtime, so
-multi-endpoint UDP distribution, 0-RTT, and long-lived connection reuse still
-need dedicated testing.
+endpoints are all driven by the first worker shard; distinct listen addresses
+still get separate endpoints, but this table intentionally fixes the run to one
+shard. Multi-worker UDP distribution, 0-RTT, and long-lived connection reuse
+still need dedicated testing.
 
 The reproducible client is in [examples/h3load.rs](examples/h3load.rs). Example
 command:

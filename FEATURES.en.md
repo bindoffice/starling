@@ -2,10 +2,10 @@
 
 [简体中文](FEATURES.md) | [English](FEATURES.en.md)
 
-Starling is an Nginx-compatible web server and Layer 4 reverse proxy implemented
-in Rust. It reads Nginx-style configuration directly and provides a familiar
-`nginx` command line, PID/signal handling, static file serving, HTTP proxying,
-TLS, and stream proxying.
+Starling is an Nginx-compatible web server, Layer 4 reverse proxy, and mail
+proxy implemented in Rust. It reads Nginx-style configuration directly and
+provides a familiar `nginx` command line, PID/signal handling, static file
+serving, HTTP proxying, TLS, stream proxying, and mail proxying.
 
 This is an extensible compatibility implementation and does not claim to cover
 every Nginx module. The project uses the official source and default
@@ -51,6 +51,10 @@ module orchestration and stable public interfaces:
 - `config/compile/stream_pass.rs` and `server/stream/pass.rs`: stream `pass`
   target resolution, local listener matching, pass-through counters, and
   runtime redistribution, avoiding further growth of `stream/tcp.rs`.
+- `config/compile/mail.rs`, `config/compile/model/mail.rs`, and `server/mail/`:
+  `mail {}`/server contexts, SMTP/POP3/IMAP authentication state machines, the
+  `auth_http` client, TLS/STARTTLS, PROXY protocol, reverse DNS, error logging,
+  and upstream session bridging.
 - `config/compile/memcached.rs`, `config/compile/model/memcached.rs`, and
   `server/upstream/memcached/`: Memcached directive parsing, response models,
   protocol encoding/decoding, key escaping, timeouts, named-upstream keepalive
@@ -197,7 +201,7 @@ they can be split further by responsibility.
 - `include`: resolution relative to the configuration directory, with support
   for `*`, `?`, character classes, and cycle detection.
 - Configuration contexts: `main`, `events`, `http`, `server`, `location`,
-  `upstream`, `if`, and `stream`.
+  `upstream`, `if`, `stream`, and `mail`.
 - CLI: `-t`, `-T`, `-q`, `-v`, `-V`, `-s`, `-p`, `-c`, `-e`, and `-g`.
 - Processes: daemon mode, PID files, and `stop`/`quit`/`reload`/`reopen`
   signals. Reload re-reads configuration, TLS certificates, and error logs;
@@ -272,9 +276,11 @@ they can be split further by responsibility.
   Explicit `http3 off` does not bind a QUIC listener, and reload closes the
   endpoint for a removed QUIC listener. HTTP/1.1 and HTTP/2 responses
   automatically receive `Alt-Svc: h3=":<port>"; ma=86400` unless an `Alt-Svc`
-  header is already present. The single-process runtime creates one UDP
-  endpoint, and all QUIC datagrams are received and sent through one quinn
-  endpoint driver; 0-RTT is disabled.
+  header is already present. Each distinct QUIC listen address owns a separate
+  endpoint; reload can update the server config of existing endpoints
+  individually or close only the endpoints that were removed. All UDP
+  endpoints are currently driven by the first worker shard, and 0-RTT is
+  disabled.
 - PROXY protocol v1/v2: `listen ... proxy_protocol` for HTTP and stream
   streaming listeners, with v1 `TCP4`, `TCP6`, and `UNKNOWN`; v2 IPv4/IPv6
   address headers, TLVs, and addressless semantics for `LOCAL`/unsupported
@@ -282,6 +288,17 @@ they can be split further by responsibility.
   `$proxy_protocol_server_addr`, and `$proxy_protocol_server_port`. v2 TLV
   support includes `alpn`, `authority`, `unique_id`, `ssl`, `netns`, `ssl_*`,
   and `0xNN` variables.
+- Mail proxying: multiple servers under `mail {}`; SMTP/POP3/IMAP; TCP and UNIX
+  socket listeners; `auth_http` authentication over plain HTTP or a UNIX
+  socket; `plain`/`login`/`apop`/`cram-md5`/`external`/`none` authentication;
+  implicit TLS and `starttls on|only`; certificate chains, client
+  certificates, and CRLs; TLS session cache/tickets; reverse DNS through
+  `resolver`; `xclient`; `proxy_smtp_auth`; upstream `proxy_protocol`; real IP
+  from PROXY headers; `proxy_buffer`; protocol capabilities; client buffers;
+  SMTP greeting delay; `timeout`/`max_errors`/`proxy_timeout`; per-server
+  `error_log`; reload hot-swapping; and bidirectional half-close forwarding of
+  the original mail session. See [docs/mail.en.md](docs/mail.en.md) for the
+  complete configuration and `auth_http` contract.
 - Static files: `root`, `alias`, `index`, directory redirects, autoindex and
   `autoindex_format html|json|jsonp|xml`, single-range and
   `multipart/byteranges` multi-range Range requests, `max_ranges`,
@@ -923,18 +940,66 @@ stream {
 
 ## Compatibility Boundaries
 
-The following capabilities are not complete. Configuration using them reports
-explicit errors instead of silently running with incorrect behavior:
+Starling is not an Nginx binary-module or ABI compatibility layer. Compatibility
+status needs to be read in these separate categories:
 
-- HTTP/3/QUIC initial implementation boundaries: response trailers, automatic
-  Alt-Svc injection, QUIC endpoint server-config hot reload during reload/ACME
-  renewal, removal of QUIC listeners, request/response trailers, informational
-  responses, HTTP/3 client-certificate variables, and `ssl_ocsp` integration
-  are supported; 0-RTT is not. Adding a QUIC listener or rebinding its UDP
-  address still requires a restart. The UDP socket currently creates one
-  endpoint; adding Tokio worker threads does not add independent QUIC receive
-  paths. `listen ... quic` enables HTTP/3 implicitly unless `http3` is
-  explicitly configured; explicit `http3 off` does not create a QUIC listener.
+- Runtime gaps: the target semantics are not yet complete.
+- Accepted but ignored: migration compatibility entries remain, usually with
+  argument validation; some warn, while others have no runtime effect.
+- Explicitly rejected: behavior that cannot be safely emulated fails
+  `starling -t`.
+- Nginx parity boundaries: behavior Nginx itself does not provide, has removed,
+  or implements with a different runtime model.
+- Explicitly deferred or out of scope: not part of the current compatibility
+  roadmap, while configuration still receives a predictable diagnostic or
+  ignore behavior.
+
+### Runtime Gaps
+
+- HTTP/3/QUIC runtime gaps: request/response trailers, informational responses,
+  automatic Alt-Svc injection, HTTP/3 client-certificate variables, and
+  `ssl_ocsp` integration are supported. Each distinct QUIC listen address can
+  own an independent endpoint. Reload can update TLS/certificates/server
+  config on existing endpoints and close removed endpoints without a restart.
+  Adding a QUIC listener, rebinding an existing UDP address, or re-enabling an
+  address previously disabled with `http3 off` still requires a restart. All
+  UDP endpoints are currently bound to the first worker shard; adding Tokio
+  worker threads does not add independent QUIC receive paths, and
+  multi-worker/`SO_REUSEPORT` UDP distribution is not implemented. 0-RTT
+  remains disabled. `listen ... quic` enables HTTP/3 implicitly unless `http3`
+  is explicitly configured; explicit `http3 off` does not create a QUIC
+  listener.
+- Nginx 1.31.5+ predicate locations are not implemented, including variable
+  truthiness (an empty string and `0` are false), first-match priority among
+  top-level predicates, nested predicate and exact/regex priority, and
+  predicate-location rematching after internal redirects. `location $arg_x` is
+  now explicitly rejected during configuration so it cannot be mistaken for a
+  literal prefix path; full predicate semantics remain to be implemented.
+- `open_file_cache` implements basic file reuse, but not the full Nginx
+  long-tail semantics: `min_uses` is not yet used as the admission threshold,
+  failed opens (`open_file_cache_errors`) and event logging
+  (`open_file_cache_events`) are not cached/reported, and files above 64 KiB
+  bypass the content cache.
+- WASM and script content handlers are supported, but only for the `content`
+  phase, buffered request/response bodies, and in-process isolation.
+  Request/response filters, streaming bodies, the component-model ABI, and a
+  process-isolated backend are not implemented and their configuration is
+  rejected; in-process execution is not a hard multi-tenant security boundary.
+  See
+  [docs/wasm.en.md](docs/wasm.en.md) and
+  [docs/script.en.md](docs/script.en.md).
+- Automatic HTTPS supports both HTTP-01 and DNS-01, with DNS-01 covering public
+  wildcard names. Only TLS-ALPN-01 is missing. HTTP-01 does not support wildcard
+  domains, and Automatic HTTPS directives are supported only in the `main`
+  context. See
+  [docs/auto-https.en.md](docs/auto-https.en.md).
+
+### Accepted But Ignored or Partially Effective
+
+These compatibility entries let standard Nginx configurations pass migration
+checks. Their arguments are validated according to Nginx constraints, but they
+must not be assumed to produce the same low-level tuning or runtime behavior:
+
 - Legacy SSL/TLS protocols; rustls supports only TLSv1.2 and TLSv1.3. For
   compatibility with existing configurations, SSLv2, SSLv3, TLSv1, and TLSv1.1
   in `ssl_protocols` are accepted alongside TLSv1.2/TLSv1.3, but `-t` and the
@@ -948,6 +1013,37 @@ explicit errors instead of silently running with incorrect behavior:
   set, and reported with `[warn]` in `-t` and the runtime error log. If no
   rustls-supported suite remains, the configuration still reports an explicit
   error.
+- HTTP/stream `ssl_session_cache`, `ssl_session_timeout`, and
+  `ssl_session_tickets` retain configuration entries but do not change session
+  reuse; mail TLS applies these settings. `ssl_dhparam`, `ssl_ecdh_curve`,
+  `ssl_buffer_size`, and `ssl_early_data on` are ignored by the rustls backend
+  with actionable warnings.
+- Obsolete HTTP/2 push/timeout/limit directives are accepted with argument
+  validation and obsolete warnings, but they cannot restore removed server push
+  or override current HTTP/2 runtime parameters.
+- Socket, file-I/O, zlib, and hash-table compatibility tuning entries usually
+  have no runtime effect, including `sendfile_max_chunk`,
+  `subrequest_output_buffer_size`, `tcp_nopush`, `gzip_buffers`,
+  `gunzip_buffers`, `read_ahead`, `aio`, `aio_write`, `directio`,
+  `output_buffers`, `postpone_output`, `gzip_window`, `gzip_hash`,
+  `gzip_no_buffer`, `postpone_gzipping`, all `*_hash_max_size` and
+  `*_hash_bucket_size` variants, `connection_pool_size`, `request_pool_size`,
+  `proxy_connection_drop`, and `client_body_early_read`.
+- `send_lowat`, `proxy_send_lowat`, `fastcgi_send_lowat`, and
+  `tunnel_send_lowat` validate arguments and warn that the current socket
+  backend does not apply `SO_SNDLOWAT`. `accept_filter=` is likewise a
+  compatibility entry on platforms without `SO_ACCEPTFILTER`.
+- `ssl_certificate_cache`, `proxy_ssl_certificate_cache`,
+  `grpc_ssl_certificate_cache`, and `uwsgi_ssl_certificate_cache` validate the
+  Nginx argument forms but do not control Starling certificate loading.
+  Upstream `ClientConfig` values are cached internally by
+  `ClientTlsConfigCache` with a fixed maximum of 64 entries, cleared on reload.
+
+### Explicitly Rejected
+
+The following configurations fail `starling -t` instead of silently running
+with incorrect behavior:
+
 - `proxy_ssl_conf_command` depends on OpenSSL `SSL_CONF`; rustls has no safe
   equivalent interface for arbitrary command execution, so configuration
   reports an explicit error. Use structured directives such as
@@ -956,102 +1052,53 @@ explicit errors instead of silently running with incorrect behavior:
   explicit error; use `grpc_ssl_protocols` and `grpc_ssl_ciphers` instead.
 - `uwsgi_ssl_conf_command` also depends on OpenSSL `SSL_CONF` and reports an
   explicit error at configuration time; use `uwsgi_ssl_protocols` and
-  `uwsgi_ssl_ciphers` instead. `uwsgi_ssl_certificate_cache` remains a
-  configuration compatibility entry; upstream `ClientConfig` reuse is handled
-  internally by `ClientTlsConfigCache`, which ignores the directive's `max=`,
-  `inactive=`, `valid=`, and `off` parameters.
-- `ssl_verify_client` supports `on`, `optional`, and `optional_no_ca`, with
-  client certificate revocation checking through `ssl_crl`; HTTP/stream
-  upstreams also support `proxy_ssl_crl`, `proxy_ssl_verify_depth`,
-  `uwsgi_ssl_crl`/`uwsgi_ssl_verify_depth`, and client certificates. Encrypted
-  PEM private keys for the server and upstreams can be unlocked through
-  `ssl_password_file`, `proxy_ssl_password_file`, and
-  `uwsgi_ssl_password_file`. `ssl_stapling_verify on` requires
-  `ssl_trusted_certificate`, otherwise configuration reports an error.
-  HTTP/3 client-certificate information and `ssl_ocsp` checks are integrated;
-  see the runtime boundaries above.
-- Downstream HTTP/2 supports TLS ALPN and cleartext prior knowledge
-  (`listen ... http2` or `http2 on`). Consistent with Nginx 1.31.9, HTTP/1.1
-  `Upgrade: h2c` is not supported; HTTP/2 server push was removed in Nginx
-  1.25.1, and related legacy directives are warned about as compatibility
-  entries and ignored. Cleartext listeners with HTTP/2 enabled still fall back
-  to HTTP/1.1 when a complete HTTP/2 preface is not received. HTTP proxy
-  upstream `proxy_http_version 2` and gRPC upstreams support cleartext prior
-  knowledge and TLS ALPN, and reuse HTTP/2 connections according to the named
-  upstream `keepalive` parameter. Proxy responses under `proxy_buffering off`
-  or `X-Accel-Buffering: no` can be returned immediately after request headers
-  complete, and the connection can continue to carry concurrent streams.
-  Ordinary HTTP proxies with `proxy_request_buffering off` forward
-  Content-Length or chunked request bodies to HTTP/1.1 and HTTP/2 upstreams
-  while reading; gRPC under `grpc_request_buffering off` and the three CGI
-  gateways under their corresponding `*_request_buffering off` reuse the same
-  request-body streaming path. Inbound HTTP/2 request bodies are also read
-  incrementally by `H2BodyTask`; the corresponding buffering remains fully
-  buffered when `on`. gRPC, FastCGI, uWSGI, and SCGI response bodies all
-  support incremental forwarding.
-- Dynamic modules through `load_module`.
-- The mail module.
-- Advanced FastCGI cache details. Basic forwarding, UNIX domain sockets, disk
-  caching, `fastcgi_keep_conn`, named-upstream keepalive reuse, buffering
-  configuration, response-header limits, and response-body temporary files are
-  supported; other advanced directives remain configuration compatibility
-  entries.
-- Advanced uWSGI/SCGI cache details and keepalive. Basic gateway forwarding,
-  UNIX domain sockets, uWSGI `suwsgi://` TLS, buffering configuration,
-  response-header limits, and response-body temporary files are supported.
-  FastCGI/uWSGI/SCGI `*_cache_path`, `*_cache`, and key/valid/methods/lock/
-  use_stale cache configuration have entered the runtime and support lookup,
-  writes, 304 refresh, and stale fallback. All three CGI gateways and the HTTP
-  proxy support response-header hide/pass, `*_ignore_headers` configuration,
-  `X-Accel-Redirect` internal redirects, `X-Accel-Limit-Rate` response
-  throttling, and `X-Accel-Charset` charset overrides. The HTTP proxy cache
-  handles `X-Accel-Expires`, `Expires`, `Cache-Control`, `Set-Cookie`, and
-  `Vary` with Nginx semantics. `X-Accel-Buffering` changes the runtime
-  memory/temp-file buffering policy, and all three CGI gateways participate in
-  chunked streaming write-back under `*_buffering off` or
-  `X-Accel-Buffering: no`. Gateway cache and store can tee to disk while
-  writing chunk by chunk; Range, error-page interception, or body-rewrite
-  filters still fall back to full buffering to preserve response-rewrite
-  semantics.
-- Memcached ordinary `GET` bodies are written chunk by chunk by `VALUE` length
-  and the keepalive connection is returned after `END` validation succeeds;
-  `HEAD`, Range, and body-rewrite filters still fall back to full buffering.
+  `uwsgi_ssl_ciphers` instead.
+- `ssl_protocols` with neither TLSv1.2 nor TLSv1.3, or `ssl_ciphers` with no
+  rustls-supported suite remaining, fail configuration validation.
+- `transparent` in upstream bind directives such as `proxy_bind`,
+  `fastcgi_bind`, `uwsgi_bind`, and `grpc_bind` is explicitly rejected.
+- `gzip_disable degradation` is explicitly rejected; the Nginx degradation
+  detection path is not implemented.
+- Stream UDP rejects `backlog`, `fastopen`, `deferred`, `multipath`,
+  `so_keepalive`, and other parameters that apply only to connection-oriented
+  sockets. FreeBSD-only `setfib=` is also explicitly rejected.
+- Directives outside Nginx's allowed `limit_except` module set, such as
+  `grpc_pass`, `memcached_pass`, `charset`, and `post_action`, are explicitly
+  rejected.
+
+### Nginx Parity Boundaries
+
+- Downstream HTTP/2 supports TLS ALPN and cleartext prior knowledge, but
+  consistent with Nginx 1.31.9 it does not support HTTP/1.1 `Upgrade: h2c`.
+  HTTP/2 server push was removed in Nginx 1.25.1; legacy directives only warn
+  and are ignored.
 - Nginx OSS 1.31.9's stream module does not provide `if` or `limit_req`, and
   Starling likewise does not treat them as stream compatibility features.
-  Basic stream access logs, `buffer=`/`flush=`/`gzip`/`if=`, and syslog targets
-  are supported.
-- Stream UDP reuses upstream sessions by client address and supports multiple
-  datagrams and responses; UDP upstream TLS is not implemented.
-- Linux listener sockets support `reuseport`, `multipath` (MPTCP), `fastopen=`,
-  `deferred`, `ipv6only=`, `rcvbuf=`/`sndbuf=`, and tunable `so_keepalive`;
-  FreeBSD-only `setfib=` is explicitly rejected. `accept_filter=` remains a
-  configuration compatibility entry as in Nginx on platforms without
-  `SO_ACCEPTFILTER`, but does not change the socket. Stream UDP rejects
-  `backlog`, `fastopen`, `deferred`, `multipath`, `so_keepalive`, and other
-  parameters that apply only to connection-oriented sockets.
-- Stream upstreams support
-  `least_time connect|first_byte|last_byte [inflight]`.
-- Remaining Nginx rewrite module boundaries (full module loc_conf rollback
-  semantics across complex `if` branches) and HTTP cache purge extensions.
-  The cache loader supports cold-start scanning, validation, corrupt-entry
-  cleanup, and `keys_zone` capacity constraints.
-- The native master/multi-worker process model; the current implementation uses
-  one master process and a Tokio multithreaded runtime.
+- Nginx initiates TLS only for connection-oriented stream upstreams and has no
+  UDP/DTLS TLS implementation. Starling likewise accepts inherited
+  `proxy_ssl` configuration but keeps UDP upstreams cleartext.
+- HTTP cache purge is not part of Nginx core. `proxy_cache_path ... purge=` is
+  an invalid parameter in Nginx OSS, and Starling matches that configuration
+  check.
+- Gateway cache and store can tee to disk while writing chunk by chunk; Range,
+  error-page interception, or body-rewrite filters still fall back to full
+  buffering to preserve response-rewrite semantics. Memcached `HEAD`, Range,
+  and body-rewrite filters use the same fallback policy.
 
-Socket tuning, cache-manager parameters, and SSL parameters that can be parsed
-but do not yet change behavior retain compatibility entries. These currently
-include `proxy_send_lowat`, `fastcgi_send_lowat`, `gzip_window`, `gzip_hash`,
-`gzip_no_buffer`, `postpone_gzipping`, `ssl_certificate_cache`,
-`proxy_ssl_certificate_cache`, `grpc_ssl_certificate_cache`, and
-`uwsgi_ssl_certificate_cache`. They allow standard Nginx configurations to pass
-migration checks and their argument forms are validated according to Nginx
-constraints, but they do not change Starling's socket or zlib buffering
-policies. Server certificates are loaded only when TLS configuration is built
-at startup or reload, so `ssl_certificate_cache` currently has no runtime
-effect. The three upstream certificate-cache directives do not control the
-internal `ClientTlsConfigCache`, which reuses at most 64 `ClientConfig` entries
-and is cleared on reload. `proxy_send_lowat` and `fastcgi_send_lowat` also emit
-explicit "no effect" diagnostics to avoid silent misinterpretation.
+FastCGI/uWSGI/SCGI currently support their `*_cache_path`, `*_cache`, key/valid/
+methods/lock/use_stale, `min_uses`, `max_range_offset`, revalidate, and
+background-update cache configuration, including lookup, writes, 304 refresh,
+and stale fallback. Stream upstreams also support
+`least_time connect|first_byte|last_byte [inflight]`.
+
+### Explicitly Deferred or Out of Scope
+
+- The native master/multi-worker `fork` model. The current implementation keeps
+  one master process and multiple Tokio runtime shards sharing listeners and
+  runtime state.
+- Nginx C ABI dynamic modules. `load_module <path>` validates its single
+  argument, emits `[warn]`, and is ignored. This capability is explicitly
+  deferred; extensions should prefer static features, WASM, or script handlers.
 
 Before production deployment, run `-t` with the target configuration and use
 integration tests to verify proxy, TLS, and timeout behavior.
@@ -1081,6 +1128,10 @@ integration tests to verify proxy, TLS, and timeout behavior.
   socket parameters, and FastCGI/uWSGI/SCGI gateways.
 - `src/server/stream/`: stream routing, access control, return, TCP/UDP
   forwarding, and logging.
+- `src/server/mail/`: SMTP/POP3/IMAP authentication state machines,
+  `auth_http`, TLS/STARTTLS, upstream connections, and bidirectional mail
+  session forwarding; configuration parsing lives in
+  `src/config/compile/mail.rs` and `src/config/compile/model/mail.rs`.
 - `src/server/tls/`: HTTP/stream TLS configuration, certificate loading, and
   client-certificate verification.
 - `src/server/tls/ocsp/`: certificate issuer/AIA parsing, OCSP HTTP fetching,

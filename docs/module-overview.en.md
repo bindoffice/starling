@@ -13,6 +13,7 @@ main.rs
         +- response    static files, error pages, filters, ranges, headers
         +- upstream    proxy, cache, FastCGI/uWSGI/SCGI, gRPC, retries
         +- stream      TCP/UDP/UNIX stream proxying
+        +- mail        SMTP/POP3/IMAP authenticated proxying and auth_http
         +- tls/http2/http3/auto_https/variables/limits
 ```
 
@@ -26,6 +27,7 @@ main.rs
 | `src/server/response/` | Static files, autoindex, error pages, conditional requests, ranges, gzip/gunzip, response headers/filters, WebDAV, and userid. |
 | `src/server/upstream/` | HTTP/HTTPS reverse proxying, connection pools, retries and load balancing, disk caching, streaming, FastCGI/uWSGI/SCGI, gRPC, and Memcached. |
 | `src/server/stream/` | Layer 4 TCP/UDP/UNIX socket proxying, SNI preread, PROXY protocol, TLS termination, retries, and half-close handling. |
+| `src/server/mail/` | SMTP/POP3/IMAP authentication state machines, `auth_http`, TLS/STARTTLS, PROXY protocol, reverse DNS, and bidirectional mail-session forwarding. |
 | `src/server/http2.rs`, `src/server/http3.rs` | HTTP/2 frame/stream handling and HTTP/3/QUIC request, body, and trailer mapping. |
 | `src/server/tls/`, `src/server/auto_https/` | TLS certificate and client verification, SNI/ALPN, ACME, local CA, and certificate renewal. |
 | `src/server/variables/`, `src/server/limits.rs`, `src/server/resolver/` | Nginx variable evaluation, map/geo lookup, connection limits, DNS resolution, and caching. |
