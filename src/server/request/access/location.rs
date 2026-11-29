@@ -4,16 +4,20 @@ pub(in crate::server) fn resolve_location<'a>(
     locations: &'a [LocationConfig],
     uri: &str,
 ) -> Option<&'a LocationConfig> {
-    let mut current = locations;
-    let mut selected = None;
-    while let Some(location) = match_location(current, uri) {
-        selected = Some(location);
-        if location.nested.is_empty() {
-            break;
-        }
-        current = &location.nested;
-    }
-    selected
+    resolve_location_with_variables(locations, uri, None)
+}
+
+pub(in crate::server) fn resolve_location_with_variables<'a>(
+    locations: &'a [LocationConfig],
+    uri: &str,
+    variables: Option<&Variables>,
+) -> Option<&'a LocationConfig> {
+    crate::config::match_location_with(locations, uri, |predicate| {
+        variables.is_some_and(|variables| {
+            let value = eval_variables(predicate, variables);
+            !value.is_empty() && value != "0"
+        })
+    })
 }
 
 pub(in crate::server) fn find_named_location<'a>(

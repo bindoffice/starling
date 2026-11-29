@@ -268,7 +268,7 @@ fn rejects_proxy_pass_uri_in_non_prefix_locations() {
 }
 
 #[test]
-fn rejects_predicate_locations_until_supported() {
+fn compiles_predicate_locations() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
     let config_path = prefix.join("conf/nginx.conf");
@@ -280,13 +280,11 @@ fn rejects_predicate_locations_until_supported() {
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)
         .unwrap();
-    let error = compile(document, prefix.clone(), config_path).unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("predicate locations are not supported"),
-        "unexpected error: {}",
-        error.message
-    );
+    let config = compile(document, prefix.clone(), config_path).unwrap();
+    let locations = &config.http.as_ref().unwrap().servers[0].locations;
+    assert!(matches!(
+        &locations[0].matcher,
+        starling::config::LocationMatcher::Predicate(value) if value == "$arg_debug"
+    ));
     let _ = fs::remove_dir_all(prefix);
 }

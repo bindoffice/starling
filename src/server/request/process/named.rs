@@ -117,6 +117,7 @@ pub(in crate::server) async fn process_named_location(
         }
         RewriteOutcome::Last => {
             variables.uri = env.uri.clone();
+            variables.args = env.args.clone().unwrap_or_default();
             return Some(
                 Box::pin(process_request_inner(
                     http,
@@ -176,6 +177,7 @@ pub(in crate::server) async fn process_named_location(
                     });
                 }
                 variables.uri = env.uri.clone();
+                variables.args = env.args.clone().unwrap_or_default();
                 return Some(
                     Box::pin(process_request_inner(
                         http,
@@ -268,6 +270,7 @@ pub(in crate::server) async fn process_named_location(
             env.internal = true;
             env.bypass_try_files = true;
             variables.uri = env.uri.clone();
+            variables.args = env.args.clone().unwrap_or_default();
             return Some(
                 Box::pin(process_request_inner(
                     http,

@@ -96,6 +96,28 @@ pub fn match_location<'a>(
     locations: &'a [LocationConfig],
     uri: &str,
 ) -> Option<&'a LocationConfig> {
+    match_location_with(locations, uri, |_| false)
+}
+
+pub fn match_location_with<'a, F>(
+    locations: &'a [LocationConfig],
+    uri: &str,
+    mut predicate_matches: F,
+) -> Option<&'a LocationConfig>
+where
+    F: FnMut(&str) -> bool,
+{
+    match_location_recursive(locations, uri, &mut predicate_matches)
+}
+
+fn match_location_recursive<'a, F>(
+    locations: &'a [LocationConfig],
+    uri: &str,
+    predicate_matches: &mut F,
+) -> Option<&'a LocationConfig>
+where
+    F: FnMut(&str) -> bool,
+{
     for location in locations {
         if let LocationMatcher::Exact(path) = &location.matcher
             && path == uri
@@ -104,7 +126,7 @@ pub fn match_location<'a>(
         }
     }
 
-    let mut best_prefix: Option<(&LocationConfig, usize)> = None;
+    let mut best_prefix = None;
     for location in locations {
         match &location.matcher {
             LocationMatcher::Prefix(path) | LocationMatcher::PrefixNoRegex(path)
@@ -118,17 +140,31 @@ pub fn match_location<'a>(
             _ => {}
         }
     }
-    if let Some((location, _)) = best_prefix
-        && matches!(location.matcher, LocationMatcher::PrefixNoRegex(_))
-    {
-        return Some(location);
+
+    if let Some((location, _)) = best_prefix {
+        if let Some(found) = match_location_recursive(&location.nested, uri, predicate_matches) {
+            return Some(found);
+        }
+        if matches!(location.matcher, LocationMatcher::PrefixNoRegex(_)) {
+            return Some(location);
+        }
     }
 
     for location in locations {
         if let LocationMatcher::Regex(regex) = &location.matcher
             && regex.is_match(uri)
         {
-            return Some(location);
+            return match_location_recursive(&location.nested, uri, predicate_matches)
+                .or(Some(location));
+        }
+    }
+
+    for location in locations {
+        if let LocationMatcher::Predicate(predicate) = &location.matcher
+            && predicate_matches(predicate)
+        {
+            return match_location_recursive(&location.nested, uri, predicate_matches)
+                .or(Some(location));
         }
     }
 

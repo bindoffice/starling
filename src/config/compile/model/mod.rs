@@ -347,6 +347,7 @@ pub enum LocationMatcher {
     Prefix(String),
     PrefixNoRegex(String),
     Regex(Regex),
+    Predicate(String),
     Named(String),
 }
 

@@ -120,7 +120,9 @@ fn validate_alias_prefix(
         LocationMatcher::Exact(path)
         | LocationMatcher::Prefix(path)
         | LocationMatcher::PrefixNoRegex(path) => path,
-        LocationMatcher::Regex(_) | LocationMatcher::Named(_) => return Err(400),
+        LocationMatcher::Regex(_) | LocationMatcher::Predicate(_) | LocationMatcher::Named(_) => {
+            return Err(400);
+        }
     };
     if uri.starts_with(prefix) {
         Ok(())

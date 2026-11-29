@@ -132,7 +132,9 @@ pub(in crate::server) fn default_proxy_redirect_rule(
         LocationMatcher::Exact(path)
         | LocationMatcher::Prefix(path)
         | LocationMatcher::PrefixNoRegex(path) => path.clone(),
-        LocationMatcher::Regex(_) | LocationMatcher::Named(_) => return None,
+        LocationMatcher::Regex(_) | LocationMatcher::Predicate(_) | LocationMatcher::Named(_) => {
+            return None;
+        }
     };
     Some((proxy.raw.clone(), replacement))
 }

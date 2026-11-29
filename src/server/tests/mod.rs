@@ -49,6 +49,7 @@ mod msie;
 mod not_modified;
 mod p0_streaming_failures;
 mod post_action;
+mod predicate_locations;
 mod protocol_http2;
 mod protocol_http3;
 mod protocol_tls;

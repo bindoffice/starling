@@ -180,10 +180,10 @@ pub(in crate::server) async fn dispatch_http_request(
             }
         }
     }
-    if invalid_host {
-        variables.uri = env.uri.clone();
-        variables.args = env.args.clone().unwrap_or_default();
-    }
+    // Location predicates need the request URI (and its arguments) before the
+    // regular variable refresh that happens after location selection.
+    variables.uri = env.uri.clone();
+    variables.args = env.args.clone().unwrap_or_default();
     variables.remote_addr = effective_real_ip(
         server,
         request,

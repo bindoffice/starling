@@ -73,7 +73,9 @@ mod model;
 pub(crate) use helpers::parse_size_value;
 pub use model::*;
 use uri::normalize_location_path;
-pub use uri::{match_location, normalize_uri, normalize_uri_with_merge, split_uri};
+pub use uri::{
+    match_location, match_location_with, normalize_uri, normalize_uri_with_merge, split_uri,
+};
 use userid::*;
 
 pub fn compile(

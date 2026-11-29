@@ -118,7 +118,7 @@ async fn process_request_inner(
     };
     let mut env = prepared.env;
     let mut context = prepared.context;
-    let location = resolve_location(&server.locations, &env.uri);
+    let location = resolve_location_with_variables(&server.locations, &env.uri, Some(variables));
 
     let tunnel_outcome = if variables.content_handler == Some(ContentHandlerKind::Tunnel) {
         if context.tunnel.pass.is_some() {
@@ -176,6 +176,7 @@ async fn process_request_inner(
             env.bypass_try_files = true;
             env.mirror_checked = false;
             variables.uri = env.uri.clone();
+            variables.args = env.args.clone().unwrap_or_default();
             return Box::pin(process_request_inner(
                 http,
                 server,

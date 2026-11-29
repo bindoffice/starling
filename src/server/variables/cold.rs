@@ -46,4 +46,5 @@ pub(in crate::server) struct VariablesCold {
     pub(in crate::server) secure_link_expires: String,
     pub(in crate::server) userid: UserIdState,
     pub(in crate::server) custom: HashMap<String, String>,
+    pub(in crate::server) map_cache: Arc<HashMap<String, Arc<OnceLock<String>>>>,
 }

@@ -8,6 +8,17 @@ pub(in crate::server) fn map_value(
     if stack.iter().any(|name| name == &map.name) {
         return String::new();
     }
+    if !map.volatile
+        && let Some(cache) = variables.cold().map_cache.get(&map.name)
+    {
+        return cache
+            .get_or_init(|| map_value_uncached(map, variables, stack))
+            .clone();
+    }
+    map_value_uncached(map, variables, stack)
+}
+
+fn map_value_uncached(map: &MapVariable, variables: &Variables, stack: &mut Vec<String>) -> String {
     stack.push(map.name.clone());
     let mut source = eval_variables_with_stack(&map.source, variables, stack);
     if map.hostnames {

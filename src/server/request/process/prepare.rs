@@ -24,6 +24,8 @@ pub(super) async fn prepare_request(
 ) -> PrepareOutcome {
     loop {
         env.add_uri_to_alias = false;
+        variables.uri = env.uri.clone();
+        variables.args = env.args.clone().unwrap_or_default();
         let mut server_context = server.context.clone();
         let server_logger = variables.error_logger_for(&server_context);
         variables.set_variable_warning_context(&server_context, server_logger.clone());
@@ -81,7 +83,8 @@ pub(super) async fn prepare_request(
             refresh_variables(&env, None, variables, &server_context);
         }
 
-        let location = resolve_location(&server.locations, &env.uri);
+        let location =
+            resolve_location_with_variables(&server.locations, &env.uri, Some(variables));
         if let Some((context, response)) =
             location_auto_redirect(&server.locations, &env.uri, env.args.as_deref())
         {
@@ -163,6 +166,7 @@ pub(super) async fn prepare_request(
                 }
                 run_server_rewrite = false;
                 variables.uri = env.uri.clone();
+                variables.args = env.args.clone().unwrap_or_default();
                 continue;
             }
             RewriteOutcome::Break | RewriteOutcome::None => {}

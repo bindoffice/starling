@@ -343,7 +343,17 @@ impl Variables {
             msie: String::new(),
             modern_browser: String::new(),
             ancient_browser: String::new(),
-            cold: VariablesCold::default(),
+            cold: VariablesCold {
+                map_cache: Arc::new(
+                    server
+                        .context
+                        .maps
+                        .keys()
+                        .map(|name| (name.clone(), Arc::new(OnceLock::new())))
+                        .collect(),
+                ),
+                ..VariablesCold::default()
+            },
         }
     }
 

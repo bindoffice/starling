@@ -241,7 +241,7 @@ pub(super) fn compile_location(
             LocationMatcher::Exact(path)
             | LocationMatcher::Prefix(path)
             | LocationMatcher::PrefixNoRegex(path) => Some(path.clone()),
-            LocationMatcher::Regex(_) => Some(String::new()),
+            LocationMatcher::Regex(_) | LocationMatcher::Predicate(_) => Some(String::new()),
             LocationMatcher::Named(_) => None,
         };
     }
