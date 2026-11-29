@@ -11,7 +11,7 @@ Starling 是一个使用 Rust 编写的 Nginx 兼容 Web 服务器、四层反�
 TLS、静态文件、上游代理、缓存、压缩、FastCGI、uWSGI、SCGI、gRPC 和
 TCP/UDP stream 代理。
 
-> 当前版本为 `0.2.2`，仍处于持续开发阶段。Starling 不声称覆盖 Nginx
+> 当前版本为 `0.2.3`，仍处于持续开发阶段。Starling 不声称覆盖 Nginx
 > 全部模块，生产使用前应使用实际配置执行 `-t` 并进行集成验证。
 
 ## 核心能力
@@ -65,7 +65,7 @@ sudo apt-get install musl-tools  # Debian/Ubuntu
 CC_x86_64_unknown_linux_musl=musl-gcc \
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
 cargo build --release --locked --target x86_64-unknown-linux-musl
-scripts/package-release.sh --version 0.2.2 --target x86_64-unknown-linux-musl
+scripts/package-release.sh --version 0.2.3 --target x86_64-unknown-linux-musl
 ```
 
 运行测试：
