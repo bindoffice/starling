@@ -63,6 +63,7 @@ tokio = { version = "1.54", features = ["full", "test-util"] }
 
 [patch.crates-io]
 h2 = { path = "vendor/h2" }
+h3 = { path = "vendor/h3" }
 
 [profile.release]
 lto = "thin"

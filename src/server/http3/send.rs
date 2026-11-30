@@ -7,6 +7,7 @@ use h3::error::Code;
 use std::io;
 
 const H3_BODY_CHUNK_SIZE: usize = 16 * 1024;
+const H3_COALESCED_BODY_LIMIT: usize = 16 * 1024;
 
 pub(super) async fn send_h3_response(
     send: &mut H3SendStream,
@@ -52,6 +53,33 @@ pub(super) async fn send_h3_response_prepared(
         && response.status >= 200
         && !matches!(response.status, 204 | 304);
     let has_output = has_body || has_trailers;
+    if response.early_hints().is_empty() && !has_trailers {
+        let coalesced_body = if !has_body {
+            Some(&[][..])
+        } else if let ResponseBody::Bytes(body) = &response.body
+            && body.len() <= H3_COALESCED_BODY_LIMIT
+        {
+            Some(body.as_slice())
+        } else {
+            None
+        };
+        if let Some(body) = coalesced_body {
+            return match send
+                .send_response_with_body_and_finish(
+                    response_head,
+                    (!body.is_empty()).then_some(body),
+                )
+                .await
+                .map_err(|error| io::Error::other(error.to_string()))
+            {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    send.stop_stream(h3_error_code(&error));
+                    Err(error)
+                }
+            };
+        }
+    }
     let send_result = async {
         for headers in response.early_hints() {
             send_h3_informational(send, headers).await?;

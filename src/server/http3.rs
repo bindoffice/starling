@@ -24,6 +24,7 @@ type H3RecvStream = h3::server::RequestStream<RecvStream, Bytes>;
 
 const H3_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const H3_BODY_TIMEOUT_GRACE: Duration = Duration::from_millis(10);
+const H3_MAX_INLINE_REQUESTS: usize = 32;
 
 pub(in crate::server) async fn http3_accept_loop(
     endpoint: quinn::Endpoint,
@@ -151,23 +152,29 @@ async fn handle_http3_connection(
         .build(h3_quinn::Connection::new(connection.clone()))
         .await
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let connection_stats = Arc::new(Mutex::new(state.stats.connection_started()));
-    let connection_id = connection_stats
-        .lock()
-        .map(|guard| guard.id())
-        .unwrap_or_default();
+    let mut connection_stats = state.stats.connection_started();
+    let connection_id = connection_stats.id();
     let started = Instant::now();
-    let mut requests = JoinSet::new();
+    let mut inline_requests: Vec<
+        Pin<Box<dyn std::future::Future<Output = io::Result<()>> + Send + '_>>,
+    > = Vec::with_capacity(H3_MAX_INLINE_REQUESTS);
+    let mut overflow_requests = JoinSet::new();
+    let mut cached_snapshot: Option<Arc<RuntimeSnapshot>> = None;
     let mut served_requests = 0_u64;
-    let in_flight = Arc::new(AtomicU64::new(0));
+    let mut in_flight = 0_usize;
+    let mut fast_shutdown = false;
 
     loop {
-        while let Some(joined) = requests.try_join_next() {
+        while let Some(joined) = overflow_requests.try_join_next() {
             if let Err(err) = joined {
                 state.logger.log(
                     LogLevel::Error,
                     format!("HTTP/3 request task failed: {err}"),
                 );
+            }
+            in_flight = in_flight.saturating_sub(1);
+            if in_flight == 0 {
+                connection_stats.set_waiting();
             }
         }
         let mode = if shutdown.has_changed().unwrap_or(false) {
@@ -177,6 +184,7 @@ async fn handle_http3_connection(
         };
         if let Some(ShutdownMode::Fast) = mode {
             connection.close(quinn::VarInt::from_u32(0), b"shutdown");
+            fast_shutdown = true;
             break;
         }
         if let Some(ShutdownMode::Graceful) = mode {
@@ -186,6 +194,12 @@ async fn handle_http3_connection(
 
         tokio::select! {
             biased;
+            completed = poll_inline_h3_requests(&mut inline_requests, &state.logger), if !inline_requests.is_empty() => {
+                in_flight = in_flight.saturating_sub(completed);
+                if in_flight == 0 {
+                    connection_stats.set_waiting();
+                }
+            }
             accepted = h3_connection.accept() => {
                 let resolver = match accepted {
                     Ok(Some(resolver)) => resolver,
@@ -200,18 +214,35 @@ async fn handle_http3_connection(
                 };
                 state.stats.inc_requests();
                 served_requests = served_requests.saturating_add(1);
-                if in_flight.fetch_add(1, Ordering::Relaxed) == 0
-                    && let Ok(mut guard) = connection_stats.lock()
-                {
-                    guard.set_writing();
+                if in_flight == 0 {
+                    connection_stats.set_writing();
                 }
-                let state = state.clone();
-                let group = group.clone();
-                let addresses = addresses.clone();
-                let connection_stats = connection_stats.clone();
-                let in_flight = in_flight.clone();
-                requests.spawn(async move {
-                    let result = async {
+                in_flight = in_flight.saturating_add(1);
+                let refreshed = {
+                    let current = state.config.load();
+                    if cached_snapshot
+                        .as_ref()
+                        .is_none_or(|cached| !Arc::ptr_eq(cached, &current))
+                    {
+                        Some(Arc::clone(&current))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(snapshot) = refreshed {
+                    cached_snapshot = Some(snapshot);
+                }
+                let snapshot = Arc::clone(
+                    cached_snapshot
+                        .as_ref()
+                        .expect("cached runtime snapshot initialized"),
+                );
+                let request_state = ConnectionRequestState::new(connection_id, started, served_requests);
+                if inline_requests.len() < H3_MAX_INLINE_REQUESTS {
+                    let group = &group;
+                    let addresses = &addresses;
+                    let state = &state;
+                    inline_requests.push(Box::pin(async move {
                         let (request, stream) = resolver
                             .resolve_request()
                             .await
@@ -219,33 +250,55 @@ async fn handle_http3_connection(
                         handle_http3_request(
                             request,
                             stream,
-                            &group,
-                            addresses,
-                            &state,
-                            ConnectionRequestState::new(connection_id, started, served_requests),
+                            group,
+                            addresses.clone(),
+                            &snapshot,
+                            state,
+                            request_state,
                         )
                         .await
-                    }
-                    .await;
-                    if let Err(err) = result {
-                        state.logger.log(
-                            LogLevel::Info,
-                            format!("HTTP/3 request failed: {err}"),
-                        );
-                    }
-                    if in_flight.fetch_sub(1, Ordering::Relaxed) == 1
-                        && let Ok(mut guard) = connection_stats.lock()
-                    {
-                        guard.set_waiting();
-                    }
-                });
+                    }));
+                } else {
+                    let state = state.clone();
+                    let group = group.clone();
+                    let addresses = addresses.clone();
+                    overflow_requests.spawn(async move {
+                        let result = async {
+                            let (request, stream) = resolver
+                                .resolve_request()
+                                .await
+                                .map_err(|error| io::Error::other(error.to_string()))?;
+                            handle_http3_request(
+                                request,
+                                stream,
+                                &group,
+                                addresses,
+                                &snapshot,
+                                &state,
+                                request_state,
+                            )
+                            .await
+                        }
+                        .await;
+                        if let Err(err) = result {
+                            state.logger.log(
+                                LogLevel::Info,
+                                format!("HTTP/3 request failed: {err}"),
+                            );
+                        }
+                    });
+                }
             }
-            joined = requests.join_next(), if !requests.is_empty() => {
+            joined = overflow_requests.join_next(), if !overflow_requests.is_empty() => {
                 if let Some(Err(err)) = joined {
                     state.logger.log(
                         LogLevel::Error,
                         format!("HTTP/3 request task failed: {err}"),
                     );
+                }
+                in_flight = in_flight.saturating_sub(1);
+                if in_flight == 0 {
+                    connection_stats.set_waiting();
                 }
             }
             changed = shutdown.changed() => {
@@ -261,6 +314,7 @@ async fn handle_http3_connection(
                     }
                     ShutdownMode::Fast => {
                         connection.close(quinn::VarInt::from_u32(0), b"shutdown");
+                        fast_shutdown = true;
                         break;
                     }
                     ShutdownMode::Running => {}
@@ -269,15 +323,59 @@ async fn handle_http3_connection(
         }
     }
 
-    while let Some(result) = requests.join_next().await {
-        if let Err(err) = result {
-            state.logger.log(
-                LogLevel::Error,
-                format!("HTTP/3 request task failed: {err}"),
-            );
+    if fast_shutdown {
+        inline_requests.clear();
+        overflow_requests.abort_all();
+        while overflow_requests.join_next().await.is_some() {}
+    } else {
+        while !inline_requests.is_empty() {
+            let completed = poll_inline_h3_requests(&mut inline_requests, &state.logger).await;
+            in_flight = in_flight.saturating_sub(completed);
+        }
+        while let Some(result) = overflow_requests.join_next().await {
+            if let Err(err) = result {
+                state.logger.log(
+                    LogLevel::Error,
+                    format!("HTTP/3 request task failed: {err}"),
+                );
+            }
+            in_flight = in_flight.saturating_sub(1);
         }
     }
+    if in_flight == 0 {
+        connection_stats.set_waiting();
+    }
     Ok(())
+}
+
+async fn poll_inline_h3_requests<F>(requests: &mut Vec<Pin<Box<F>>>, logger: &Logger) -> usize
+where
+    F: std::future::Future<Output = io::Result<()>> + ?Sized,
+{
+    std::future::poll_fn(|cx| {
+        let mut completed = 0_usize;
+        let mut index = 0;
+        while index < requests.len() {
+            match requests[index].as_mut().poll(cx) {
+                Poll::Ready(result) => {
+                    requests.swap_remove(index);
+                    if let Err(err) = result {
+                        logger.log(LogLevel::Info, format!("HTTP/3 request failed: {err}"));
+                    }
+                    completed += 1;
+                }
+                Poll::Pending => {
+                    index += 1;
+                }
+            }
+        }
+        if completed > 0 {
+            Poll::Ready(completed)
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
 }
 
 async fn handle_http3_request(
@@ -285,6 +383,7 @@ async fn handle_http3_request(
     stream: H3RequestStream,
     group: &ListenerGroup,
     connection: ConnectionAddresses,
+    snapshot: &RuntimeSnapshot,
     state: &SharedState,
     connection_request: ConnectionRequestState,
 ) -> io::Result<()> {
@@ -292,7 +391,6 @@ async fn handle_http3_request(
     let method = parts.method.as_str().to_string();
     let (mut respond, body) = stream.split();
 
-    let snapshot = state.config_snapshot();
     let config = &snapshot.config;
     let active_group = current_listener_group(&snapshot.listener_groups, group);
     let request_host = parts
@@ -369,7 +467,7 @@ async fn handle_http3_request(
     }
 
     let action = dispatch_http_request(
-        &snapshot,
+        snapshot,
         group,
         DispatchRequestContext {
             request: &mut request,
