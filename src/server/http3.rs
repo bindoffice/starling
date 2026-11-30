@@ -32,59 +32,73 @@ pub(in crate::server) async fn http3_accept_loop(
     state: SharedState,
     mut shutdown: watch::Receiver<ShutdownMode>,
 ) {
+    const H3_SHUTDOWN_SHARDS: usize = 16;
+    let initial_shutdown = *shutdown.borrow_and_update();
+    let mut connection_shutdowns = ShutdownFanout::new(initial_shutdown, H3_SHUTDOWN_SHARDS);
     let mut connections = JoinSet::new();
-    let shutdown_mode = loop {
-        tokio::select! {
-            changed = shutdown.changed() => {
-                let mode = if changed.is_err() {
-                    ShutdownMode::Fast
-                } else {
-                    *shutdown.borrow_and_update()
-                };
-                if mode.requested() {
-                    break mode;
-                }
-            }
-            joined = connections.join_next(), if !connections.is_empty() => {
-                if let Some(Err(err)) = joined {
-                    state.logger.log(
-                        LogLevel::Error,
-                        format!("HTTP/3 connection task failed: {err}"),
-                    );
-                }
-            }
-            incoming = endpoint.accept() => {
-                let Some(incoming) = incoming else {
-                    break ShutdownMode::Fast;
-                };
-                let remote = incoming.remote_address();
-                let state = state.clone();
-                let group = group.clone();
-                let shutdown = shutdown.clone();
-                connections.spawn(async move {
-                    let connection = match incoming.await {
-                        Ok(connection) => connection,
-                        Err(err) => {
-                            state.logger.log(
-                                LogLevel::Info,
-                                format!("HTTP/3 handshake from {remote} failed: {err}"),
-                            );
-                            return;
-                        }
+    let shutdown_mode = if initial_shutdown.requested() {
+        initial_shutdown
+    } else {
+        loop {
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    let mode = if changed.is_err() {
+                        ShutdownMode::Fast
+                    } else {
+                        *shutdown.borrow_and_update()
                     };
-                    if let Err(err) =
-                        handle_http3_connection(connection, group, state.clone(), shutdown).await
-                    {
+                    connection_shutdowns.send(mode);
+                    if mode.requested() {
+                        break mode;
+                    }
+                }
+                joined = connections.join_next(), if !connections.is_empty() => {
+                    if let Some(Err(err)) = joined {
                         state.logger.log(
-                            LogLevel::Info,
-                            format!("HTTP/3 connection from {remote} failed: {err}"),
+                            LogLevel::Error,
+                            format!("HTTP/3 connection task failed: {err}"),
                         );
                     }
-                });
-                tokio::task::yield_now().await;
+                }
+                incoming = endpoint.accept() => {
+                    let Some(incoming) = incoming else {
+                        break ShutdownMode::Fast;
+                    };
+                    let remote = incoming.remote_address();
+                    let state = state.clone();
+                    let group = group.clone();
+                    let conn_shutdown = connection_shutdowns.subscribe();
+                    connections.spawn(async move {
+                        let connection = match incoming.await {
+                            Ok(connection) => connection,
+                            Err(err) => {
+                                state.logger.log(
+                                    LogLevel::Info,
+                                    format!("HTTP/3 handshake from {remote} failed: {err}"),
+                                );
+                                return;
+                            }
+                        };
+                        if let Err(err) = handle_http3_connection(
+                            connection,
+                            group,
+                            state.clone(),
+                            conn_shutdown,
+                        )
+                        .await
+                        {
+                            state.logger.log(
+                                LogLevel::Info,
+                                format!("HTTP/3 connection from {remote} failed: {err}"),
+                            );
+                        }
+                    });
+                    tokio::task::yield_now().await;
+                }
             }
         }
     };
+    connection_shutdowns.send(shutdown_mode);
 
     match shutdown_mode {
         ShutdownMode::Graceful => {
@@ -114,7 +128,7 @@ async fn handle_http3_connection(
     connection: quinn::Connection,
     group: ListenerGroup,
     state: SharedState,
-    mut shutdown: watch::Receiver<ShutdownMode>,
+    shutdown: ShutdownSignal,
 ) -> io::Result<()> {
     let remote = connection.remote_address();
     let local = SocketAddr::new(
@@ -163,6 +177,9 @@ async fn handle_http3_connection(
     let mut served_requests = 0_u64;
     let mut in_flight = 0_usize;
     let mut fast_shutdown = false;
+    let (shutdown_mode_reader, mut shutdown_wait_rx) = shutdown.into_parts();
+    let shutdown_wait = wait_for_shutdown(&mut shutdown_wait_rx);
+    tokio::pin!(shutdown_wait);
 
     loop {
         while let Some(joined) = overflow_requests.try_join_next() {
@@ -177,19 +194,17 @@ async fn handle_http3_connection(
                 connection_stats.set_waiting();
             }
         }
-        let mode = if shutdown.has_changed().unwrap_or(false) {
-            Some(*shutdown.borrow_and_update())
-        } else {
-            None
-        };
-        if let Some(ShutdownMode::Fast) = mode {
-            connection.close(quinn::VarInt::from_u32(0), b"shutdown");
-            fast_shutdown = true;
-            break;
-        }
-        if let Some(ShutdownMode::Graceful) = mode {
-            let _ = h3_connection.shutdown(served_requests as usize).await;
-            break;
+        match shutdown_mode_reader.load() {
+            ShutdownMode::Fast => {
+                connection.close(quinn::VarInt::from_u32(0), b"shutdown");
+                fast_shutdown = true;
+                break;
+            }
+            ShutdownMode::Graceful => {
+                let _ = h3_connection.shutdown(served_requests as usize).await;
+                break;
+            }
+            ShutdownMode::Running => {}
         }
 
         tokio::select! {
@@ -301,12 +316,7 @@ async fn handle_http3_connection(
                     connection_stats.set_waiting();
                 }
             }
-            changed = shutdown.changed() => {
-                let mode = if changed.is_err() {
-                    ShutdownMode::Fast
-                } else {
-                    *shutdown.borrow_and_update()
-                };
+            mode = shutdown_wait.as_mut() => {
                 match mode {
                     ShutdownMode::Graceful => {
                         let _ = h3_connection.shutdown(served_requests as usize).await;

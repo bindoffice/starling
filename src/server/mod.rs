@@ -5,7 +5,7 @@ use std::io::BufReader as StdBufReader;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -67,7 +67,8 @@ use crate::http::{
     prepare_response_headers, read_request_head_with_limits_and_buffers,
     read_upstream_response_body_with_options, read_upstream_response_head_with_scratch,
     reason_phrase, response_head_length, sanitize_header_value, store_request_body,
-    write_prepared_response_head, write_prepared_response_with_scratch, write_response,
+    try_parse_buffered_request_head, write_prepared_response_head,
+    write_prepared_response_with_scratch, write_response,
 };
 use crate::logging::{
     Logger, append_access_log, flush_access_logs, log_filter_allows, nginx_access_timestamp,
@@ -139,17 +140,147 @@ use stream::{handle_stream_connection, handle_stream_udp_session};
 #[cfg(unix)]
 use stream::{reopen_stream_loggers, stream_unix_accept_loop};
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::server) enum ShutdownMode {
-    Running,
-    Graceful,
-    Fast,
+    Running = 0,
+    Graceful = 1,
+    Fast = 2,
 }
 
 impl ShutdownMode {
+    #[inline]
     pub(in crate::server) fn requested(self) -> bool {
         self != Self::Running
     }
+
+    #[inline]
+    pub(in crate::server) fn from_u8(value: u8) -> Self {
+        match value {
+            0 => Self::Running,
+            1 => Self::Graceful,
+            _ => Self::Fast,
+        }
+    }
+}
+
+#[repr(align(64))]
+pub(in crate::server) struct AtomicShutdownMode {
+    mode: AtomicU8,
+}
+
+impl AtomicShutdownMode {
+    pub(in crate::server) fn new(mode: ShutdownMode) -> Self {
+        Self {
+            mode: AtomicU8::new(mode as u8),
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn load(&self) -> ShutdownMode {
+        ShutdownMode::from_u8(self.mode.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    pub(in crate::server) fn store(&self, mode: ShutdownMode) {
+        self.mode.store(mode as u8, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::server) struct ShutdownSignal {
+    mode: Arc<AtomicShutdownMode>,
+    rx: watch::Receiver<ShutdownMode>,
+}
+
+impl ShutdownSignal {
+    #[inline]
+    pub(in crate::server) fn mode(&self) -> ShutdownMode {
+        self.mode.load()
+    }
+
+    pub(in crate::server) fn into_parts(
+        self,
+    ) -> (Arc<AtomicShutdownMode>, watch::Receiver<ShutdownMode>) {
+        (self.mode, self.rx)
+    }
+}
+
+pub(in crate::server) struct ShutdownFanout {
+    mode: Arc<AtomicShutdownMode>,
+    shards: Box<[watch::Sender<ShutdownMode>]>,
+    next: usize,
+}
+
+impl ShutdownFanout {
+    pub(in crate::server) fn new(initial: ShutdownMode, shards: usize) -> Self {
+        let shard_count = shards.max(1);
+        Self {
+            mode: Arc::new(AtomicShutdownMode::new(initial)),
+            shards: (0..shard_count)
+                .map(|_| watch::channel(initial).0)
+                .collect(),
+            next: 0,
+        }
+    }
+
+    pub(in crate::server) fn subscribe(&mut self) -> ShutdownSignal {
+        let index = self.next % self.shards.len();
+        self.next = self.next.wrapping_add(1);
+        ShutdownSignal {
+            mode: Arc::clone(&self.mode),
+            rx: self.shards[index].subscribe(),
+        }
+    }
+
+    pub(in crate::server) fn send(&self, mode: ShutdownMode) {
+        self.mode.store(mode);
+        for sender in self.shards.iter() {
+            let _ = sender.send(mode);
+        }
+    }
+}
+
+impl Drop for ShutdownFanout {
+    fn drop(&mut self) {
+        self.mode.store(ShutdownMode::Fast);
+    }
+}
+
+#[cfg(test)]
+pub(in crate::server) struct ShutdownTestSender {
+    mode: Arc<AtomicShutdownMode>,
+    tx: watch::Sender<ShutdownMode>,
+}
+
+#[cfg(test)]
+impl ShutdownTestSender {
+    pub(in crate::server) fn send(&self, mode: ShutdownMode) {
+        self.mode.store(mode);
+        let _ = self.tx.send(mode);
+    }
+}
+
+#[cfg(test)]
+impl Drop for ShutdownTestSender {
+    fn drop(&mut self) {
+        self.mode.store(ShutdownMode::Fast);
+    }
+}
+
+#[cfg(test)]
+pub(in crate::server) fn shutdown_signal_channel(
+    initial: ShutdownMode,
+) -> (ShutdownTestSender, ShutdownSignal) {
+    let mode = Arc::new(AtomicShutdownMode::new(initial));
+    let (tx, rx) = watch::channel(initial);
+    (
+        ShutdownTestSender {
+            mode: Arc::clone(&mode),
+            tx,
+        },
+        ShutdownSignal { mode, rx },
+    )
 }
 
 pub(in crate::server) async fn wait_for_shutdown(
@@ -159,10 +290,17 @@ pub(in crate::server) async fn wait_for_shutdown(
     if current.requested() {
         return current;
     }
-    match shutdown.changed().await {
-        Ok(()) => *shutdown.borrow_and_update(),
-        // A dropped sender is treated as an immediate shutdown request.
-        Err(_) => ShutdownMode::Fast,
+    loop {
+        match shutdown.changed().await {
+            Ok(()) => {
+                let mode = *shutdown.borrow_and_update();
+                if mode.requested() {
+                    return mode;
+                }
+            }
+            // A dropped sender is treated as an immediate shutdown request.
+            Err(_) => return ShutdownMode::Fast,
+        }
     }
 }
 
@@ -172,6 +310,109 @@ pub(in crate::server) async fn wait_for_optional_shutdown(
     match shutdown {
         Some(shutdown) => wait_for_shutdown(shutdown).await,
         None => std::future::pending().await,
+    }
+}
+
+pub(in crate::server) async fn wait_for_optional_shutdown_signal(
+    shutdown: &mut Option<ShutdownSignal>,
+) -> ShutdownMode {
+    match shutdown {
+        Some(signal) => {
+            let current = signal.mode();
+            if current.requested() {
+                return current;
+            }
+            wait_for_shutdown(&mut signal.rx).await
+        }
+        None => std::future::pending().await,
+    }
+}
+
+const RELOAD_SUBSHARDS_PER_WORKER: usize = 16;
+
+#[repr(align(64))]
+struct AtomicReloadGeneration {
+    generation: AtomicU64,
+}
+
+#[repr(align(64))]
+struct ReloadWorkerShards {
+    senders: Box<[watch::Sender<u64>]>,
+    next: AtomicUsize,
+}
+
+impl ReloadWorkerShards {
+    fn new(current: u64, subshards: usize) -> Self {
+        Self {
+            senders: (0..subshards.max(1))
+                .map(|_| watch::channel(current).0)
+                .collect(),
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    fn subscribe(&self) -> watch::Receiver<u64> {
+        let index = self.next.fetch_add(1, Ordering::Relaxed) % self.senders.len();
+        self.senders[index].subscribe()
+    }
+
+    fn notify(&self, generation: u64) {
+        for sender in self.senders.iter() {
+            let _ = sender.send(generation);
+        }
+    }
+}
+
+pub(in crate::server) struct ReloadNotifier {
+    generation: AtomicReloadGeneration,
+    fallback: watch::Sender<u64>,
+    workers: ArcSwap<Vec<ReloadWorkerShards>>,
+}
+
+impl ReloadNotifier {
+    pub(in crate::server) fn new() -> Self {
+        let (fallback, _) = watch::channel(0_u64);
+        Self {
+            generation: AtomicReloadGeneration {
+                generation: AtomicU64::new(0),
+            },
+            fallback,
+            workers: ArcSwap::from_pointee(Vec::new()),
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn generation(&self) -> u64 {
+        self.generation.generation.load(Ordering::Relaxed)
+    }
+
+    pub(in crate::server) fn register_workers(&self, workers: usize) {
+        let current = self.generation.generation.load(Ordering::Acquire);
+        let shards: Vec<ReloadWorkerShards> = (0..workers)
+            .map(|_| ReloadWorkerShards::new(current, RELOAD_SUBSHARDS_PER_WORKER))
+            .collect();
+        self.workers.store(Arc::new(shards));
+    }
+
+    pub(in crate::server) fn subscribe(&self, worker: usize) -> watch::Receiver<u64> {
+        let workers = self.workers.load();
+        if let Some(shard) = workers.get(worker) {
+            return shard.subscribe();
+        }
+        self.fallback.subscribe()
+    }
+
+    pub(in crate::server) fn notify(&self) {
+        let next_generation = self
+            .generation
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        let _ = self.fallback.send(next_generation);
+        let workers = self.workers.load();
+        for shard in workers.iter() {
+            shard.notify(next_generation);
+        }
     }
 }
 
@@ -193,8 +434,7 @@ impl std::ops::Deref for SharedState {
 
 pub struct SharedStateInner {
     config: Arc<ArcSwap<RuntimeSnapshot>>,
-    reload: Arc<watch::Sender<u64>>,
-    shard_reloads: Mutex<Vec<watch::Sender<u64>>>,
+    reload: ReloadNotifier,
     tls_configs: Arc<RwLock<HashMap<ListenAddress, Arc<HttpTlsConfigs>>>>,
     http3_endpoints: Arc<Mutex<Http3EndpointRegistry>>,
     http3_control: Arc<Mutex<Vec<mpsc::UnboundedSender<Http3Control>>>>,
@@ -232,14 +472,12 @@ impl SharedState {
     }
 
     pub(in crate::server) fn register_shard_reloads(&self, workers: usize) {
-        if let Ok(mut shards) = self.shard_reloads.lock() {
-            shards.clear();
-            let current = *self.reload.borrow();
-            for _ in 0..workers {
-                let (tx, _) = watch::channel(current);
-                shards.push(tx);
-            }
-        }
+        self.reload.register_workers(workers);
+    }
+
+    #[inline]
+    pub(in crate::server) fn reload_generation(&self) -> u64 {
+        self.reload.generation()
     }
 
     /// Pair a request config with its keepalive generation in one atomic load.
@@ -252,25 +490,11 @@ impl SharedState {
     }
 
     pub(in crate::server) fn reload_receiver(&self) -> watch::Receiver<u64> {
-        if let Ok(shards) = self.shard_reloads.lock()
-            && let Some(sender) = shards.get(self.upstream_keepalive_worker)
-        {
-            return sender.subscribe();
-        }
-        self.reload.subscribe()
+        self.reload.subscribe(self.upstream_keepalive_worker)
     }
 
     pub(in crate::server) fn notify_reload(&self) {
-        let mut next_generation = 0_u64;
-        self.reload.send_modify(|generation| {
-            *generation = generation.wrapping_add(1);
-            next_generation = *generation;
-        });
-        if let Ok(shards) = self.shard_reloads.lock() {
-            for sender in shards.iter() {
-                let _ = sender.send(next_generation);
-            }
-        }
+        self.reload.notify();
     }
 }
 

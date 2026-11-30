@@ -16,7 +16,7 @@ pub(in crate::server) async fn handle_plaintext_http_connection<S>(
     state: SharedState,
     reset_target: Option<TimeoutReset>,
     nodelay: Option<ClientSocketControl>,
-    mut shutdown: Option<watch::Receiver<ShutdownMode>>,
+    mut shutdown: Option<ShutdownSignal>,
 ) where
     S: SplitIo,
 {
@@ -30,8 +30,9 @@ pub(in crate::server) async fn handle_plaintext_http_connection<S>(
     let detection = timeout_io(timeout, detect_plaintext_protocol(stream));
     let shutdown_enabled = shutdown.is_some();
     let detection = tokio::select! {
+        biased;
         detection = detection => detection,
-        _ = wait_for_optional_shutdown(&mut shutdown), if shutdown_enabled => return,
+        _ = wait_for_optional_shutdown_signal(&mut shutdown), if shutdown_enabled => return,
     };
     let protocol = match detection {
         Ok(protocol) => protocol,

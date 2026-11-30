@@ -55,7 +55,7 @@ pub(super) struct H2ConnectionContext {
     pub(super) state: SharedState,
     pub(super) nodelay: Option<ClientSocketControl>,
     pub(super) sendfile_supported: bool,
-    pub(super) shutdown: Option<watch::Receiver<ShutdownMode>>,
+    pub(super) shutdown: Option<ShutdownSignal>,
     pub(super) frame_timeouts: FrameTimeoutTracker,
     pub(super) frame_timeout_events: FrameTimeoutEvents,
     pub(super) settings_acked: Arc<AtomicBool>,
@@ -74,7 +74,7 @@ pub(super) async fn serve_connection<S>(
         state,
         nodelay,
         sendfile_supported,
-        mut shutdown,
+        shutdown,
         frame_timeouts,
         mut frame_timeout_events,
         settings_acked,
@@ -95,12 +95,24 @@ pub(super) async fn serve_connection<S>(
     let mut linger_until = None;
     let mut shutdown_until = None;
     let mut fatal_shutdown = false;
-    let mut reload = state.reload_receiver();
-    let shutdown_enabled = shutdown.is_some();
-    let mut cached_shutdown = shutdown
-        .as_mut()
-        .map(|rx| *rx.borrow_and_update())
-        .unwrap_or(ShutdownMode::Running);
+    let (shutdown_mode_reader, mut shutdown_wait_rx) = match shutdown {
+        Some(signal) => {
+            let (mode, rx) = signal.into_parts();
+            (Some(mode), Some(rx))
+        }
+        None => (None, None),
+    };
+    let mut shutdown_wait_armed = shutdown_wait_rx.is_some();
+    let shutdown_wait = wait_for_optional_shutdown(&mut shutdown_wait_rx);
+    tokio::pin!(shutdown_wait);
+
+    let mut reload_rx = state.reload_receiver();
+    let initial_reload_generation = *reload_rx.borrow_and_update();
+    let mut reload_wait_armed = true;
+    let reload_wait = async move {
+        let _ = reload_rx.changed().await;
+    };
+    tokio::pin!(reload_wait);
 
     loop {
         while let Some(joined) = streams.try_join_next() {
@@ -110,13 +122,12 @@ pub(super) async fn serve_connection<S>(
                     .log(LogLevel::Error, format!("HTTP/2 stream task failed: {err}"));
             }
         }
-        if let Some(rx) = shutdown.as_mut()
-            && rx.has_changed().unwrap_or(true)
-        {
-            cached_shutdown = *rx.borrow_and_update();
-        }
-        if cached_shutdown.requested() {
-            match cached_shutdown {
+        let current_shutdown = shutdown_mode_reader
+            .as_ref()
+            .map(|mode| mode.load())
+            .unwrap_or(ShutdownMode::Running);
+        if current_shutdown.requested() {
+            match current_shutdown {
                 ShutdownMode::Graceful if !draining && !shutting_down => {
                     draining = true;
                     shutdown_until.get_or_insert(Instant::now() + SHUTDOWN_GRACE_TIMEOUT);
@@ -131,6 +142,13 @@ pub(super) async fn serve_connection<S>(
                     break;
                 }
                 ShutdownMode::Running | ShutdownMode::Graceful => {}
+            }
+        }
+        if !draining && !shutting_down && state.reload_generation() != initial_reload_generation {
+            draining = true;
+            if !goaway_sent {
+                connection.go_away_and_linger();
+                goaway_sent = true;
             }
         }
         if shutdown_until.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -227,9 +245,10 @@ pub(super) async fn serve_connection<S>(
                 connection.go_away_after_flush(h2::Reason::NO_ERROR);
                 continue;
             }
-            mode = wait_for_optional_shutdown(&mut shutdown),
-                if shutdown_enabled && !draining && !shutting_down =>
+            mode = shutdown_wait.as_mut(),
+                if shutdown_wait_armed && !draining && !shutting_down =>
             {
+                shutdown_wait_armed = false;
                 match mode {
                     ShutdownMode::Graceful if !draining && !shutting_down => {
                         draining = true;
@@ -248,8 +267,8 @@ pub(super) async fn serve_connection<S>(
                 }
                 continue;
             }
-            changed = reload.changed(), if !draining && !shutting_down => {
-                let _ = changed;
+            _ = reload_wait.as_mut(), if reload_wait_armed && !draining && !shutting_down => {
+                reload_wait_armed = false;
                 draining = true;
                 if !goaway_sent {
                     connection.go_away_and_linger();

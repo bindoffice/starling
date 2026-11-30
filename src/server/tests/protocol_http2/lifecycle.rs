@@ -222,7 +222,7 @@ async fn graceful_shutdown_sends_goaway_and_rejects_new_streams() {
     let local = group.address.clone();
     let remote: SocketAddr = "127.0.0.1:45686".parse().unwrap();
     let (client, server) = tokio::io::duplex(64 * 1024);
-    let (shutdown, shutdown_rx) = watch::channel(ShutdownMode::Running);
+    let (shutdown, shutdown_rx) = shutdown_signal_channel(ShutdownMode::Running);
     let server_task = tokio::spawn(handle_http_connection_with_shutdown(
         server,
         ConnectionAddresses::direct(ListenAddress::Inet(remote), local),
@@ -249,7 +249,7 @@ async fn graceful_shutdown_sends_goaway_and_rejects_new_streams() {
         b"ok\n"
     );
 
-    shutdown.send(ShutdownMode::Graceful).unwrap();
+    shutdown.send(ShutdownMode::Graceful);
     tokio::time::timeout(Duration::from_secs(2), server_task)
         .await
         .expect("graceful HTTP/2 shutdown should finish after active streams drain")
@@ -322,7 +322,7 @@ async fn graceful_shutdown_drains_an_in_flight_http2_stream() {
     let local = group.address.clone();
     let remote: SocketAddr = "127.0.0.1:45687".parse().unwrap();
     let (client, server) = tokio::io::duplex(64 * 1024);
-    let (shutdown, shutdown_rx) = watch::channel(ShutdownMode::Running);
+    let (shutdown, shutdown_rx) = shutdown_signal_channel(ShutdownMode::Running);
     let server_task = tokio::spawn(handle_http_connection_with_shutdown(
         server,
         ConnectionAddresses::direct(ListenAddress::Inet(remote), local),
@@ -350,7 +350,7 @@ async fn graceful_shutdown_drains_an_in_flight_http2_stream() {
     body.flow_control().release_capacity(first.len()).unwrap();
     assert_eq!(&first[..], b"first");
 
-    shutdown.send(ShutdownMode::Graceful).unwrap();
+    shutdown.send(ShutdownMode::Graceful);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         !server_task.is_finished(),

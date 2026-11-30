@@ -35,7 +35,6 @@ pub async fn run(
     let mail_resolvers = build_mail_resolvers(&config);
     let proxy_cache = Arc::new(ProxyCacheRegistry::new(config.http.as_ref()));
     let upstream_keepalive = Arc::new(UpstreamKeepalivePool::default());
-    let (reload_tx, _) = watch::channel(0_u64);
     let state = SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config,
@@ -43,8 +42,7 @@ pub async fn run(
             http_error_loggers,
             upstream_keepalive_generation: upstream_keepalive.generation(),
         })),
-        reload: Arc::new(reload_tx),
-        shard_reloads: Mutex::new(Vec::new()),
+        reload: ReloadNotifier::new(),
         tls_configs: Arc::new(RwLock::new(tls_configs)),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),

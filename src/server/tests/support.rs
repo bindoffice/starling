@@ -148,7 +148,6 @@ pub(super) fn test_state(config: &Arc<RuntimeConfig>) -> SharedState {
     let stream_loggers = build_stream_loggers(config).expect("stream error loggers");
     let mail_loggers = build_mail_loggers(config).expect("mail error loggers");
     let mail_resolvers = build_mail_resolvers(config);
-    let (reload, _) = watch::channel(0_u64);
     SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: config.clone(),
@@ -156,8 +155,7 @@ pub(super) fn test_state(config: &Arc<RuntimeConfig>) -> SharedState {
             http_error_loggers,
             upstream_keepalive_generation: 0,
         })),
-        reload: Arc::new(reload),
-        shard_reloads: Mutex::new(Vec::new()),
+        reload: ReloadNotifier::new(),
         tls_configs: Arc::new(RwLock::new(HashMap::new())),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),

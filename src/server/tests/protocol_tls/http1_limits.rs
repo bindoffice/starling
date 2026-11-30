@@ -18,7 +18,6 @@ async fn handles_expect_continue_and_pipelined_keepalive_requests() {
     let group = build_listener_groups(&config)[0].clone();
     let logger = Arc::new(Logger::new(&config.core.error_logs, &config.prefix).unwrap());
     let http_error_loggers = build_http_error_loggers(&config).unwrap();
-    let (reload, _) = watch::channel(0_u64);
     let state = SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: config.clone(),
@@ -26,8 +25,7 @@ async fn handles_expect_continue_and_pipelined_keepalive_requests() {
             http_error_loggers,
             upstream_keepalive_generation: 0,
         })),
-        reload: Arc::new(reload),
-        shard_reloads: Mutex::new(Vec::new()),
+        reload: ReloadNotifier::new(),
         tls_configs: Arc::new(RwLock::new(HashMap::new())),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),

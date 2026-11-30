@@ -17,7 +17,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
     state: SharedState,
     reset_target: Option<TimeoutReset>,
     control: Option<ClientSocketControl>,
-    mut shutdown: Option<watch::Receiver<ShutdownMode>>,
+    shutdown: Option<ShutdownSignal>,
 ) where
     S: SplitIo,
 {
@@ -44,27 +44,29 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
     let mut cached_default_send_timeout = Duration::from_secs(60);
     let mut cached_active_group_index: Option<usize> = None;
     let client_abort = ClientAbortState::with_socket(control.clone());
-    let shutdown_enabled = shutdown.is_some();
-    let mut shutdown_wait_rx = shutdown.clone();
-    let mut cached_shutdown = shutdown
-        .as_mut()
-        .map(|rx| *rx.borrow_and_update())
-        .unwrap_or(ShutdownMode::Running);
+    let (shutdown_mode_reader, mut shutdown_wait_rx) = match shutdown {
+        Some(signal) => {
+            let (mode, rx) = signal.into_parts();
+            (Some(mode), Some(rx))
+        }
+        None => (None, None),
+    };
+    let shutdown_enabled = shutdown_wait_rx.is_some();
     let shutdown_wait = wait_for_optional_shutdown(&mut shutdown_wait_rx);
     tokio::pin!(shutdown_wait);
     'connection: loop {
-        if let Some(rx) = shutdown.as_mut()
-            && rx.has_changed().unwrap_or(true)
+        if shutdown_mode_reader
+            .as_ref()
+            .is_some_and(|mode| mode.load().requested())
         {
-            cached_shutdown = *rx.borrow_and_update();
-        }
-        if cached_shutdown.requested() {
             break;
         }
         let pipelined = reader
             .as_ref()
             .is_some_and(|reader| !reader.buffer().is_empty());
-        if let Some(policy) = keepalive_policy.take() {
+        if let Some(policy) = keepalive_policy.take()
+            && !pipelined
+        {
             let initial_timeout = policy.initial_idle_timeout();
             if initial_timeout == Duration::ZERO {
                 if !policy.becomes_reusable() {
@@ -195,31 +197,29 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
         close_config = cached_default_close_config;
         let header_timeout = cached_header_timeout;
         let header_limits = cached_header_limits;
-        connection_stats.set_reading();
         let head = {
-            let mut timed_reader = TimedReader::with_sleep(
-                reader.as_mut().expect("HTTP/1 reader available"),
-                header_timeout,
-                header_sleep.take(),
-            );
-            let head = read_request_head_with_limits_and_buffers(
-                &mut timed_reader,
-                header_limits,
-                &mut head_parse_buffers,
-            );
-            let result = if shutdown_enabled {
-                tokio::select! {
-                    biased;
-                    head = head => Some(head),
-                    _ = shutdown_wait.as_mut() => None,
-                }
+            let reader = reader.as_mut().expect("HTTP/1 reader available");
+            if let Some(parsed) = try_parse_buffered_request_head(reader, header_limits) {
+                parsed.map(Some)
             } else {
-                Some(head.await)
-            };
-            header_sleep = timed_reader.into_sleep();
-            match result {
-                Some(head) => head,
-                None => break 'connection,
+                connection_stats.set_reading();
+                let mut timed_reader =
+                    TimedReader::with_sleep(reader, header_timeout, header_sleep.take());
+                let head = read_request_head_with_limits_and_buffers(
+                    &mut timed_reader,
+                    header_limits,
+                    &mut head_parse_buffers,
+                );
+                let result = if shutdown_enabled {
+                    poll_head_or_shutdown(head, shutdown_wait.as_mut()).await
+                } else {
+                    Some(head.await)
+                };
+                header_sleep = timed_reader.into_sleep();
+                match result {
+                    Some(head) => head,
+                    None => break 'connection,
+                }
             }
         };
         let mut head = match head {
@@ -517,12 +517,10 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             break;
         }
         close_config = outcome.close;
-        if let Some(rx) = shutdown.as_mut()
-            && rx.has_changed().unwrap_or(true)
-        {
-            cached_shutdown = *rx.borrow_and_update();
-        }
-        let keep_alive = outcome.keep_alive && !cached_shutdown.requested();
+        let keep_alive = outcome.keep_alive
+            && !shutdown_mode_reader
+                .as_ref()
+                .is_some_and(|mode| mode.load().requested());
         if !keep_alive {
             if outcome.keep_alive {
                 outcome.response_prepared = false;
@@ -623,4 +621,22 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
     if let Some(reader) = reader.as_mut() {
         lingering_close(reader, close_config).await;
     }
+}
+
+async fn poll_head_or_shutdown<H, S, T>(head: H, mut shutdown_wait: Pin<&mut S>) -> Option<T>
+where
+    H: std::future::Future<Output = T>,
+    S: std::future::Future<Output = ShutdownMode>,
+{
+    let mut head = std::pin::pin!(head);
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(result) = head.as_mut().poll(cx) {
+            return Poll::Ready(Some(result));
+        }
+        if shutdown_wait.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        Poll::Pending
+    })
+    .await
 }

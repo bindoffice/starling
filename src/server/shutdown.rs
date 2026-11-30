@@ -37,11 +37,23 @@ pub(in crate::server) async fn drain_tasks(
 }
 
 pub(in crate::server) async fn finish_connection_tasks(
+    connections: JoinSet<()>,
+    shutdown_mode: ShutdownMode,
+    shutdown: watch::Receiver<ShutdownMode>,
+) {
+    finish_connection_tasks_with_fanout(connections, shutdown_mode, shutdown, None).await;
+}
+
+pub(in crate::server) async fn finish_connection_tasks_with_fanout(
     mut connections: JoinSet<()>,
     mut shutdown_mode: ShutdownMode,
     mut shutdown: watch::Receiver<ShutdownMode>,
+    fanout: Option<&ShutdownFanout>,
 ) {
     if shutdown_mode == ShutdownMode::Fast || *shutdown.borrow_and_update() == ShutdownMode::Fast {
+        if let Some(fanout) = fanout {
+            fanout.send(ShutdownMode::Fast);
+        }
         connections.shutdown().await;
         return;
     }
@@ -59,6 +71,9 @@ pub(in crate::server) async fn finish_connection_tasks(
                 } else {
                     *shutdown.borrow_and_update()
                 };
+                if let Some(fanout) = fanout {
+                    fanout.send(shutdown_mode);
+                }
                 if shutdown_mode == ShutdownMode::Fast {
                     connections.shutdown().await;
                     return;
@@ -132,5 +147,50 @@ mod tests {
             .expect("Fast shutdown should cancel tracked connections")
             .unwrap();
         is_aborted.await.expect("connection task should be aborted");
+    }
+
+    #[tokio::test]
+    async fn shutdown_fanout_and_reload_notifier_update_lock_free_state_and_shards() {
+        let mut fanout = ShutdownFanout::new(ShutdownMode::Running, 4);
+        let signals: Vec<ShutdownSignal> = (0..8).map(|_| fanout.subscribe()).collect();
+        for signal in &signals {
+            assert_eq!(signal.mode(), ShutdownMode::Running);
+        }
+
+        let (mode_reader, mut wait_rx) = signals[0].clone().into_parts();
+        let waiter = tokio::spawn(async move { wait_for_shutdown(&mut wait_rx).await });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+
+        fanout.send(ShutdownMode::Graceful);
+        assert_eq!(mode_reader.load(), ShutdownMode::Graceful);
+        for signal in &signals {
+            assert_eq!(signal.mode(), ShutdownMode::Graceful);
+        }
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), waiter)
+                .await
+                .unwrap()
+                .unwrap(),
+            ShutdownMode::Graceful
+        );
+
+        drop(fanout);
+        assert_eq!(mode_reader.load(), ShutdownMode::Fast);
+
+        let reload = ReloadNotifier::new();
+        assert_eq!(reload.generation(), 0);
+        reload.register_workers(2);
+        let mut rx_w0_a = reload.subscribe(0);
+        let mut rx_w0_b = reload.subscribe(0);
+        let mut rx_w1 = reload.subscribe(1);
+        reload.notify();
+        assert_eq!(reload.generation(), 1);
+        rx_w0_a.changed().await.unwrap();
+        rx_w0_b.changed().await.unwrap();
+        rx_w1.changed().await.unwrap();
+        assert_eq!(*rx_w0_a.borrow_and_update(), 1);
+        assert_eq!(*rx_w0_b.borrow_and_update(), 1);
+        assert_eq!(*rx_w1.borrow_and_update(), 1);
     }
 }

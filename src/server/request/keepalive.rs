@@ -142,14 +142,19 @@ where
         None => KeepaliveWaitOrShutdown::Input(
             wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot).await,
         ),
-        Some(shutdown_wait) => {
-            tokio::select! {
-                biased;
-                result = wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot) => {
-                    KeepaliveWaitOrShutdown::Input(result)
+        Some(mut shutdown_wait) => {
+            let input = wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot);
+            let mut input = std::pin::pin!(input);
+            std::future::poll_fn(|cx| {
+                if let Poll::Ready(result) = input.as_mut().poll(cx) {
+                    return Poll::Ready(KeepaliveWaitOrShutdown::Input(result));
                 }
-                _ = shutdown_wait => KeepaliveWaitOrShutdown::Shutdown,
-            }
+                if shutdown_wait.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(KeepaliveWaitOrShutdown::Shutdown);
+                }
+                Poll::Pending
+            })
+            .await
         }
     };
     match outcome {

@@ -96,6 +96,16 @@ pub async fn read_request_head_with_limits<R: AsyncBufReadExt + Unpin>(
     read_request_head_with_limits_and_buffers(reader, limits, &mut buffers).await
 }
 
+pub(crate) fn try_parse_buffered_request_head<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut tokio::io::BufReader<R>,
+    limits: RequestHeadLimits,
+) -> Option<io::Result<RequestHead>> {
+    let available = reader.buffer();
+    let (consumed, result) = try_parse_request_head_slice(available, limits)?;
+    reader.consume(consumed);
+    Some(result)
+}
+
 pub(crate) async fn read_request_head_with_limits_and_buffers<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     limits: RequestHeadLimits,
@@ -452,4 +462,37 @@ async fn read_line_limited_into<R: AsyncBufReadExt + Unpin>(
 
 fn request_line_text(line: &[u8]) -> io::Result<&str> {
     std::str::from_utf8(line).map_err(|_| invalid_data("request header is not valid UTF-8"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::BufReader;
+
+    #[tokio::test]
+    async fn buffered_request_head_fast_path_parses_complete_and_defers_partial() {
+        let mut reader = BufReader::new(
+            &b"GET /one HTTP/1.1\r\nHost: example.com\r\n\r\nGET /two HTTP/1.1\r\nHost: example.com\r\n\r\n"[..],
+        );
+        assert!(
+            try_parse_buffered_request_head(&mut reader, RequestHeadLimits::default()).is_none()
+        );
+        reader.fill_buf().await.unwrap();
+
+        let first = try_parse_buffered_request_head(&mut reader, RequestHeadLimits::default())
+            .expect("buffered first head should parse synchronously")
+            .unwrap();
+        assert_eq!(first.target, "/one");
+        let second = try_parse_buffered_request_head(&mut reader, RequestHeadLimits::default())
+            .expect("pipelined second head should parse synchronously")
+            .unwrap();
+        assert_eq!(second.target, "/two");
+        assert!(reader.buffer().is_empty());
+
+        let mut partial = BufReader::new(&b"GET /partial HTTP/1.1\r\nHost: ex"[..]);
+        partial.fill_buf().await.unwrap();
+        assert!(
+            try_parse_buffered_request_head(&mut partial, RequestHeadLimits::default()).is_none()
+        );
+    }
 }

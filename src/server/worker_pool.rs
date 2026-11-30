@@ -497,32 +497,11 @@ struct PreparedWorker {
 async fn worker_main(
     worker: PreparedWorker,
     state: SharedState,
-    mut global_shutdown: watch::Receiver<ShutdownMode>,
+    global_shutdown: watch::Receiver<ShutdownMode>,
 ) {
     // Isolate per-shard shutdown watch contention so connections across worker
     // runtimes never contend on a single process-wide watch Notify mutex.
-    let initial_mode = *global_shutdown.borrow_and_update();
-    let (local_shutdown_tx, shutdown) = watch::channel(initial_mode);
-    let relay = tokio::spawn(async move {
-        if initial_mode.requested() {
-            return;
-        }
-        loop {
-            match global_shutdown.changed().await {
-                Ok(()) => {
-                    let mode = *global_shutdown.borrow_and_update();
-                    let _ = local_shutdown_tx.send(mode);
-                    if mode.requested() {
-                        break;
-                    }
-                }
-                Err(_) => {
-                    let _ = local_shutdown_tx.send(ShutdownMode::Fast);
-                    break;
-                }
-            }
-        }
-    });
+    let (shutdown, relay) = spawn_worker_shutdown_relay(global_shutdown);
     let mut tasks = JoinSet::new();
     for (listener, group, balancer) in worker.http_tcp {
         tasks.spawn(accept_loop(
@@ -661,5 +640,67 @@ impl Drop for UnixSocketCleanup {
         for path in self.paths.drain(..) {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+fn spawn_worker_shutdown_relay(
+    mut global_shutdown: watch::Receiver<ShutdownMode>,
+) -> (watch::Receiver<ShutdownMode>, tokio::task::JoinHandle<()>) {
+    let initial_mode = *global_shutdown.borrow_and_update();
+    let (local_shutdown_tx, shutdown) = watch::channel(initial_mode);
+    let relay = tokio::spawn(async move {
+        if initial_mode == ShutdownMode::Fast {
+            return;
+        }
+        loop {
+            match global_shutdown.changed().await {
+                Ok(()) => {
+                    let mode = *global_shutdown.borrow_and_update();
+                    let _ = local_shutdown_tx.send(mode);
+                    if mode == ShutdownMode::Fast {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let _ = local_shutdown_tx.send(ShutdownMode::Fast);
+                    break;
+                }
+            }
+        }
+    });
+    (shutdown, relay)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn worker_shutdown_relay_keeps_sender_alive_through_graceful_until_fast() {
+        let (global_tx, global_rx) = watch::channel(ShutdownMode::Running);
+        let (mut local_rx, relay) = spawn_worker_shutdown_relay(global_rx);
+
+        global_tx.send(ShutdownMode::Graceful).unwrap();
+        local_rx.changed().await.unwrap();
+        assert_eq!(*local_rx.borrow_and_update(), ShutdownMode::Graceful);
+
+        // Sender must remain alive during Graceful drain so receivers do not
+        // observe a closed channel and misinterpret it as Fast shutdown.
+        tokio::task::yield_now().await;
+        assert!(
+            !relay.is_finished(),
+            "relay must stay alive during Graceful shutdown to forward Fast"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), local_rx.changed())
+                .await
+                .is_err(),
+            "local shutdown channel must not spuriously close after Graceful"
+        );
+
+        global_tx.send(ShutdownMode::Fast).unwrap();
+        local_rx.changed().await.unwrap();
+        assert_eq!(*local_rx.borrow_and_update(), ShutdownMode::Fast);
+        relay.await.unwrap();
     }
 }

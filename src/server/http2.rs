@@ -38,7 +38,7 @@ pub(super) async fn handle_h2<S>(
     group: ListenerGroup,
     state: SharedState,
     nodelay: Option<ClientSocketControl>,
-    mut shutdown: Option<watch::Receiver<ShutdownMode>>,
+    mut shutdown: Option<ShutdownSignal>,
 ) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
@@ -84,8 +84,9 @@ pub(super) async fn handle_h2<S>(
     };
     let handshake = if shutdown.is_some() {
         tokio::select! {
+            biased;
             handshake = handshake => handshake,
-            _ = wait_for_optional_shutdown(&mut shutdown) => return,
+            _ = wait_for_optional_shutdown_signal(&mut shutdown) => return,
         }
     } else {
         handshake.await
