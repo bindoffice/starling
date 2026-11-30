@@ -281,18 +281,18 @@ of each round's request count. Results are the median of 3 rounds.
 
 | Scenario | Implementation | Throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/1.1 small | Starling | 1,300,633.41 | 92.45% | 0.046 | 0.148 | 0 |
-| HTTP/1.1 small | Nginx 1.31.9 | 1,406,783.31 | 100.00% | 0.046 | 0.104 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Starling | 685,097.98 | 80.24% | 0.125 | 2.300 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 853,779.89 | 100.00% | 0.100 | 1.790 | 0 |
-| HTTP/1.1 8 MiB download | Starling | 6,821.52 | 102.11% | 1.750 | 6.950 | 0 |
-| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,680.46 | 100.00% | 1.640 | 6.110 | 0 |
-| HTTP/2 small | Starling | 1,011,482.35 | 119.41% | 0.656 | 2.259 | 0 |
-| HTTP/2 small | Nginx 1.31.9 | 847,082.90 | 100.00% | 0.951 | 1.597 | 0 |
-| HTTP/2 proxy small (keepalive) | Starling | 383,338.57 | 362.72% | 1.625 | 5.840 | 0 |
-| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 105,684.07 | 100.00% | 3.102 | 68.637 | 0 |
-| HTTP/2 8 MiB download | Starling | 5,740.55 | 173.67% | 28.383 | 89.975 | 0 |
-| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,305.42 | 100.00% | 45.263 | 111.531 | 0 |
+| HTTP/1.1 small | Starling | 1,284,275.48 | 90.31% | 0.046 | 0.257 | 0 |
+| HTTP/1.1 small | Nginx 1.31.9 | 1,422,102.93 | 100.00% | 0.046 | 0.105 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Starling | 689,347.58 | 80.58% | 0.129 | 1.340 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 855,491.26 | 100.00% | 0.098 | 1.790 | 0 |
+| HTTP/1.1 8 MiB download | Starling | 6,867.13 | 102.60% | 1.520 | 7.060 | 0 |
+| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,692.81 | 100.00% | 1.710 | 5.540 | 0 |
+| HTTP/2 small | Starling | 1,077,895.17 | 121.17% | 0.629 | 2.248 | 0 |
+| HTTP/2 small | Nginx 1.31.9 | 889,606.90 | 100.00% | 0.853 | 1.565 | 0 |
+| HTTP/2 proxy small (keepalive) | Starling | 368,042.16 | 392.59% | 1.503 | 6.945 | 0 |
+| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 93,746.28 | 100.00% | 3.166 | 81.471 | 0 |
+| HTTP/2 8 MiB download | Starling | 5,755.95 | 158.40% | 29.591 | 93.111 | 0 |
+| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,633.82 | 100.00% | 43.403 | 112.521 | 0 |
 
 On Linux over plaintext TCP with `sendfile on`, h2 sends DATA directly through
 the kernel `sendfile`, coalescing frame headers and body with `MSG_MORE` +
@@ -315,14 +315,14 @@ round to avoid mixing connection-level keepalive limits into throughput.
 
 | Scenario | Implementation | Throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/3 small | Starling `quinn` + `h3` | 170,146 | 103.79% | 0.750 | 0.855 | 0 |
-| HTTP/3 small | Nginx 1.31.9 | 163,940 | 100.00% | 0.631 | 2.146 | 0 |
-| HTTP/3 8 MiB download | Starling `quinn` + `h3` | 191.78 | 181.99% | 166.746 | 190.442 | 0 |
-| HTTP/3 8 MiB download | Nginx 1.31.9 | 105.38 | 100.00% | 255.644 | 825.682 | 0 |
+| HTTP/3 small | Starling `quinn` + `h3` | 168,330.06 | 104.50% | 0.758 | 0.866 | 0 |
+| HTTP/3 small | Nginx 1.31.9 | 161,078.68 | 100.00% | 0.634 | 2.173 | 0 |
+| HTTP/3 8 MiB download | Starling `quinn` + `h3` | 190.57 | 177.46% | 167.532 | 194.332 | 0 |
+| HTTP/3 8 MiB download | Nginx 1.31.9 | 107.39 | 100.00% | 234.848 | 961.276 | 0 |
 
 These results reflect two different implementation paths: for small responses,
 Starling's throughput is about 1.04x Nginx's with lower p99; for 8 MiB
-downloads, Starling's throughput is about 1.82x Nginx's with clearly lower p99.
+downloads, Starling's throughput is about 1.77x Nginx's with clearly lower p99.
 Starling currently opens a separate QUIC receive path
 per worker shard only when `reuseport` is explicitly enabled; this table is
 deliberately fixed to a single shard and does not yet cover multi-shard UDP
