@@ -242,7 +242,8 @@ or public-network benchmarks. Test environment: AMD Ryzen 7 9700X (16 logical
 CPUs), Linux `7.0.0-44-generic`, 16 GiB RAM. Both sides disable access logs and
 serve the same static files. Nginx is a local source build of
 `1.31.9 + OpenSSL 3.5.5` with `--with-http_v2_module` and
-`--with-http_v3_module` enabled.
+`--with-http_v3_module` enabled. HTTP/1.1 and HTTP/2 results were rerun on
+2026-11-30; HTTP/3 results come from a separate QUIC transport-stack test.
 
 Reproduce with:
 
@@ -280,18 +281,18 @@ of each round's request count. Results are the median of 3 rounds.
 
 | Scenario | Implementation | Throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/1.1 small | Starling | 1,217,725.45 | 88.32% | 0.080 | 0.327 | 0 |
-| HTTP/1.1 small | Nginx 1.31.9 | 1,378,789.48 | 100.00% | 0.046 | 0.107 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Starling | 495,711.25 | 59.00% | 0.221 | 0.764 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 840,255.64 | 100.00% | 0.096 | 2.310 | 0 |
-| HTTP/1.1 8 MiB download | Starling | 6,771.99 | 100.43% | 1.650 | 5.880 | 0 |
-| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,743.30 | 100.00% | 1.680 | 5.850 | 0 |
-| HTTP/2 small | Starling | 870,690.30 | 101.89% | 0.912 | 2.696 | 0 |
-| HTTP/2 small | Nginx 1.31.9 | 854,548.93 | 100.00% | 0.884 | 1.485 | 0 |
-| HTTP/2 proxy small (keepalive) | Starling | 186,592.02 | 170.13% | 3.456 | 23.608 | 0 |
-| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 109,673.82 | 100.00% | 2.669 | 62.719 | 0 |
-| HTTP/2 8 MiB download | Starling | 5,788.97 | 179.98% | 32.708 | 84.690 | 0 |
-| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,216.39 | 100.00% | 46.519 | 113.122 | 0 |
+| HTTP/1.1 small | Starling | 1,187,949.93 | 87.38% | 0.083 | 0.410 | 0 |
+| HTTP/1.1 small | Nginx 1.31.9 | 1,359,580.52 | 100.00% | 0.047 | 0.128 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Starling | 521,964.17 | 66.44% | 0.206 | 0.738 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 785,654.36 | 100.00% | 0.107 | 1.880 | 0 |
+| HTTP/1.1 8 MiB download | Starling | 6,640.22 | 99.95% | 1.750 | 5.740 | 0 |
+| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,643.43 | 100.00% | 1.700 | 6.000 | 0 |
+| HTTP/2 small | Starling | 927,225.76 | 103.87% | 0.834 | 2.661 | 0 |
+| HTTP/2 small | Nginx 1.31.9 | 892,684.98 | 100.00% | 0.919 | 1.512 | 0 |
+| HTTP/2 proxy small (keepalive) | Starling | 324,496.22 | 303.52% | 2.621 | 9.047 | 0 |
+| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 106,912.45 | 100.00% | 2.494 | 61.399 | 0 |
+| HTTP/2 8 MiB download | Starling | 5,623.90 | 176.69% | 35.907 | 91.844 | 0 |
+| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,182.87 | 100.00% | 48.777 | 136.304 | 0 |
 
 On Linux over plaintext TCP with `sendfile on`, h2 sends DATA directly through
 the kernel `sendfile`, coalescing frame headers and body with `MSG_MORE` +
