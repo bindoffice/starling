@@ -51,7 +51,9 @@ pub(in crate::server) async fn grpc_request(
         attempted.push(upstream_target_display(&target));
         let authority = selection.authority.clone();
         let mut upstream_variables = variables.clone();
-        upstream_variables.proxy_host = authority.clone();
+        upstream_variables.proxy_host = authority.clone().into();
+        upstream_variables.proxy_port = 0;
+        upstream_variables.proxy_host_with_port = false;
         upstream_variables.upstream_addr = upstream_target_display(&target);
         let started = Instant::now();
         match grpc_attempt(

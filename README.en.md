@@ -281,18 +281,18 @@ of each round's request count. Results are the median of 3 rounds.
 
 | Scenario | Implementation | Throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/1.1 small | Starling | 1,187,949.93 | 87.38% | 0.083 | 0.410 | 0 |
-| HTTP/1.1 small | Nginx 1.31.9 | 1,359,580.52 | 100.00% | 0.047 | 0.128 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Starling | 521,964.17 | 66.44% | 0.206 | 0.738 | 0 |
-| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 785,654.36 | 100.00% | 0.107 | 1.880 | 0 |
-| HTTP/1.1 8 MiB download | Starling | 6,640.22 | 99.95% | 1.750 | 5.740 | 0 |
-| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,643.43 | 100.00% | 1.700 | 6.000 | 0 |
-| HTTP/2 small | Starling | 927,225.76 | 103.87% | 0.834 | 2.661 | 0 |
-| HTTP/2 small | Nginx 1.31.9 | 892,684.98 | 100.00% | 0.919 | 1.512 | 0 |
-| HTTP/2 proxy small (keepalive) | Starling | 324,496.22 | 303.52% | 2.621 | 9.047 | 0 |
-| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 106,912.45 | 100.00% | 2.494 | 61.399 | 0 |
-| HTTP/2 8 MiB download | Starling | 5,623.90 | 176.69% | 35.907 | 91.844 | 0 |
-| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,182.87 | 100.00% | 48.777 | 136.304 | 0 |
+| HTTP/1.1 small | Starling | 1,300,633.41 | 92.45% | 0.046 | 0.148 | 0 |
+| HTTP/1.1 small | Nginx 1.31.9 | 1,406,783.31 | 100.00% | 0.046 | 0.104 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Starling | 685,097.98 | 80.24% | 0.125 | 2.300 | 0 |
+| HTTP/1.1 proxy small (keepalive) | Nginx 1.31.9 | 853,779.89 | 100.00% | 0.100 | 1.790 | 0 |
+| HTTP/1.1 8 MiB download | Starling | 6,821.52 | 102.11% | 1.750 | 6.950 | 0 |
+| HTTP/1.1 8 MiB download | Nginx 1.31.9 | 6,680.46 | 100.00% | 1.640 | 6.110 | 0 |
+| HTTP/2 small | Starling | 1,011,482.35 | 119.41% | 0.656 | 2.259 | 0 |
+| HTTP/2 small | Nginx 1.31.9 | 847,082.90 | 100.00% | 0.951 | 1.597 | 0 |
+| HTTP/2 proxy small (keepalive) | Starling | 383,338.57 | 362.72% | 1.625 | 5.840 | 0 |
+| HTTP/2 proxy small (keepalive) | Nginx 1.31.9 | 105,684.07 | 100.00% | 3.102 | 68.637 | 0 |
+| HTTP/2 8 MiB download | Starling | 5,740.55 | 173.67% | 28.383 | 89.975 | 0 |
+| HTTP/2 8 MiB download | Nginx 1.31.9 | 3,305.42 | 100.00% | 45.263 | 111.531 | 0 |
 
 On Linux over plaintext TCP with `sendfile on`, h2 sends DATA directly through
 the kernel `sendfile`, coalescing frame headers and body with `MSG_MORE` +
@@ -315,15 +315,15 @@ round to avoid mixing connection-level keepalive limits into throughput.
 
 | Scenario | Implementation | Throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/3 small | Starling `quinn` + `h3` | 122,647 | 73.63% | 1.054 | 1.231 | 0 |
-| HTTP/3 small | Nginx 1.31.9 | 166,581 | 100.00% | 0.622 | 2.105 | 0 |
-| HTTP/3 8 MiB download | Starling `quinn` + `h3` | 190.82 | 176.42% | 167.483 | 171.169 | 0 |
-| HTTP/3 8 MiB download | Nginx 1.31.9 | 108.16 | 100.00% | 244.966 | 790.959 | 0 |
+| HTTP/3 small | Starling `quinn` + `h3` | 170,146 | 103.79% | 0.750 | 0.855 | 0 |
+| HTTP/3 small | Nginx 1.31.9 | 163,940 | 100.00% | 0.631 | 2.146 | 0 |
+| HTTP/3 8 MiB download | Starling `quinn` + `h3` | 191.78 | 181.99% | 166.746 | 190.442 | 0 |
+| HTTP/3 8 MiB download | Nginx 1.31.9 | 105.38 | 100.00% | 255.644 | 825.682 | 0 |
 
 These results reflect two different implementation paths: for small responses,
-Nginx's single-core throughput is about 1.36x Starling's, while Starling has
-lower p99; for 8 MiB downloads, Starling's throughput is about 1.76x Nginx's
-with clearly lower p99. Starling currently opens a separate QUIC receive path
+Starling's throughput is about 1.04x Nginx's with lower p99; for 8 MiB
+downloads, Starling's throughput is about 1.82x Nginx's with clearly lower p99.
+Starling currently opens a separate QUIC receive path
 per worker shard only when `reuseport` is explicitly enabled; this table is
 deliberately fixed to a single shard and does not yet cover multi-shard UDP
 distribution. 0-RTT and long-lived connection reuse still need dedicated

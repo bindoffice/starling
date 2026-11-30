@@ -167,6 +167,7 @@ pub(in crate::server) async fn proxy_request(
     let streaming_allowed =
         !variables.proxy_cache_background && !cache_head_conversion && !strip_cache_headers;
     let targets = resolve_proxy_targets(proxy, http, variables, None).await;
+    let record_upstream_observability = should_record_upstream_observability(context);
     let mut last_failure = ProxyFailure::Failure;
     let mut next = NextUpstreamState::new(&context.proxy_next_upstream);
     let mut targets = targets.into_iter();
@@ -182,7 +183,9 @@ pub(in crate::server) async fn proxy_request(
         if !next.start_attempt() {
             break;
         }
-        append_upstream_addr(&mut attempted_addr, &target);
+        if record_upstream_observability {
+            append_upstream_addr(&mut attempted_addr, &target);
+        }
         let attempt_started = Instant::now();
         set_attempt_authority(variables, &target, &proxy.scheme);
         match proxy_attempt(
@@ -195,6 +198,7 @@ pub(in crate::server) async fn proxy_request(
             ProxyAttemptTarget {
                 host: &target.host,
                 port: target.port,
+                started: attempt_started,
                 keepalive: keepalive.as_ref(),
                 revalidation: revalidation.as_ref(),
                 streaming_allowed,
@@ -205,11 +209,13 @@ pub(in crate::server) async fn proxy_request(
         {
             Ok(result) => {
                 let response_time = attempt_started.elapsed();
-                append_upstream_status(
-                    &mut variables.upstream_status,
-                    Some(result.response.status),
-                );
-                append_upstream_time(&mut variables.upstream_response_time, response_time);
+                if record_upstream_observability {
+                    append_upstream_status(
+                        &mut variables.upstream_status,
+                        Some(result.response.status),
+                    );
+                    append_upstream_time(&mut variables.upstream_response_time, response_time);
+                }
                 if !targets.as_slice().is_empty()
                     && !streaming_request_body
                     && next.can_retry_status(request, result.response.status)
@@ -260,14 +266,18 @@ pub(in crate::server) async fn proxy_request(
                         let _ = plan.zone.refresh(&plan.key, cached.created, &valid).await;
                     }
                     let cached = stale.take().expect("expired cache response");
-                    variables.upstream_addr = attempted_addr;
+                    if record_upstream_observability {
+                        variables.upstream_addr = attempted_addr;
+                    }
                     return proxy_response_from_revalidated(cached, variables).into();
                 }
                 let stale_status = cache
                     .as_ref()
                     .is_some_and(|plan| plan.use_stale.status(result.response.status));
                 if stale_status && let Some(stale) = stale.take() {
-                    variables.upstream_addr = attempted_addr;
+                    if record_upstream_observability {
+                        variables.upstream_addr = attempted_addr;
+                    }
                     return proxy_response_from_stale(stale, variables).into();
                 }
                 let upgrade = result.upgrade;
@@ -291,15 +301,19 @@ pub(in crate::server) async fn proxy_request(
                     )
                     .await;
                 }
-                variables.upstream_addr = attempted_addr;
+                if record_upstream_observability {
+                    variables.upstream_addr = attempted_addr;
+                }
                 return ProxyRequestResult { response, upgrade };
             }
             Err(failure) => {
-                append_upstream_status(&mut variables.upstream_status, None);
-                append_upstream_time(
-                    &mut variables.upstream_response_time,
-                    attempt_started.elapsed(),
-                );
+                if record_upstream_observability {
+                    append_upstream_status(&mut variables.upstream_status, None);
+                    append_upstream_time(
+                        &mut variables.upstream_response_time,
+                        attempt_started.elapsed(),
+                    );
+                }
                 if let Some(guard) = guard.as_mut() {
                     guard.mark_failed();
                 }
@@ -318,7 +332,9 @@ pub(in crate::server) async fn proxy_request(
         && allows_stale_error(&plan.use_stale, cached, &last_failure)
     {
         let stale = stale.take().expect("stale cache response");
-        variables.upstream_addr = attempted_addr;
+        if record_upstream_observability {
+            variables.upstream_addr = attempted_addr;
+        }
         return proxy_response_from_stale(stale, variables).into();
     }
     store_proxy_cache_failure(
@@ -333,8 +349,31 @@ pub(in crate::server) async fn proxy_request(
         ProxyFailure::Failure | ProxyFailure::InvalidHeader => error_response(502),
         ProxyFailure::RequestBody(status) => error_response(status),
     };
-    variables.upstream_addr = attempted_addr;
+    if record_upstream_observability {
+        variables.upstream_addr = attempted_addr;
+    }
     response.into()
+}
+
+fn should_record_upstream_observability(context: &EffectiveConfig) -> bool {
+    should_capture_upstream_headers(context)
+        || !matches!(context.proxy_store, crate::config::StoreConfig::Off)
+        || !context.proxy_cookie_domains.is_empty()
+        || !context.proxy_cookie_paths.is_empty()
+        || !context.proxy_cookie_flags.is_empty()
+        || matches!(
+            &context.proxy_redirect,
+            crate::config::ProxyRedirectConfig::Rules(rules)
+                if rules
+                    .iter()
+                    .any(|rule| matches!(rule, crate::config::ProxyRedirectRule::Pattern { .. }))
+        )
+        || !matches!(
+            context.image_filter.mode,
+            crate::config::ImageFilterMode::Off
+        )
+        || context.addition_before.is_some()
+        || context.addition_after.is_some()
 }
 
 fn append_upstream_addr(output: &mut String, target: &ResolvedUpstreamTarget) {
@@ -350,22 +389,9 @@ fn append_upstream_addr(output: &mut String, target: &ResolvedUpstreamTarget) {
 
 fn set_attempt_authority(variables: &mut Variables, target: &ResolvedUpstreamTarget, scheme: &str) {
     let default_port = if scheme == "https" { 443 } else { 80 };
-    variables.proxy_host.clear();
-    if target.port == 0 || target.port == default_port {
-        variables.proxy_host.push_str(&target.host);
-    } else {
-        let _ = write!(variables.proxy_host, "{}:{}", target.host, target.port);
-    }
-    variables.proxy_port.clear();
-    if target.port != 0 {
-        let _ = write!(variables.proxy_port, "{}", target.port);
-    }
-    variables.upstream_addr.clear();
-    if target.port == 0 {
-        variables.upstream_addr.push_str(&target.host);
-    } else {
-        let _ = write!(variables.upstream_addr, "{}:{}", target.host, target.port);
-    }
+    variables.proxy_host = target.host.as_str().into();
+    variables.proxy_port = target.port;
+    variables.proxy_host_with_port = target.port != 0 && target.port != default_port;
 }
 
 fn append_upstream_status(output: &mut String, status: Option<u16>) {

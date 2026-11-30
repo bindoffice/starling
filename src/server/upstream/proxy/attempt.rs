@@ -12,13 +12,13 @@ pub(super) async fn proxy_attempt(
     let ProxyAttemptTarget {
         host,
         port,
+        started: attempt_started,
         keepalive,
         revalidation,
         streaming_allowed,
         strip_cache_headers,
     } = target;
     let limit_rate = complex_size(context.proxy_limit_rate.as_deref(), variables);
-    let attempt_started = Instant::now();
     let version = context.proxy_http_version.as_str();
     let can_fast_http1 = version != "2"
         && revalidation.is_none()

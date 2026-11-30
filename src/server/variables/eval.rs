@@ -226,8 +226,20 @@ pub(in crate::server) fn variable_value(
         "connections_waiting" => variables.stats().waiting().to_string(),
         "document_root" | "realpath_root" => variables.document_root.display().to_string(),
         "request_filename" => variables.request_filename.display().to_string(),
-        "proxy_host" => variables.proxy_host.clone(),
-        "proxy_port" => variables.proxy_port.clone(),
+        "proxy_host" => {
+            if variables.proxy_host_with_port {
+                format!("{}:{}", variables.proxy_host, variables.proxy_port)
+            } else {
+                variables.proxy_host.to_string()
+            }
+        }
+        "proxy_port" => {
+            if variables.proxy_port == 0 {
+                String::new()
+            } else {
+                variables.proxy_port.to_string()
+            }
+        }
         "proxy_add_x_forwarded_for" => {
             let forwarded = variables
                 .headers

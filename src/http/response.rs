@@ -281,6 +281,14 @@ impl Response {
 
     pub fn set_content_length(&mut self) {
         if let Some(length) = self.body.content_length() {
+            if self
+                .headers
+                .iter()
+                .find(|header| header.name.eq_ignore_ascii_case("Content-Length"))
+                .is_some_and(|header| content_length_matches(&header.value, length))
+            {
+                return;
+            }
             self.set_header_static("Content-Length", length.to_string());
         } else {
             self.remove_header("Content-Length");
@@ -309,6 +317,26 @@ impl Response {
             | ResponseBody::Stream(_) => Vec::new(),
         }
     }
+}
+
+fn content_length_matches(value: &str, length: u64) -> bool {
+    if value.is_empty() || (value.len() > 1 && value.starts_with('0')) {
+        return false;
+    }
+    let mut parsed = 0_u64;
+    for byte in value.bytes() {
+        if !byte.is_ascii_digit() {
+            return false;
+        }
+        let Some(next) = parsed
+            .checked_mul(10)
+            .and_then(|parsed| parsed.checked_add(u64::from(byte - b'0')))
+        else {
+            return false;
+        };
+        parsed = next;
+    }
+    parsed == length
 }
 
 pub(crate) fn sanitize_header_value(value: &str) -> String {

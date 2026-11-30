@@ -21,7 +21,11 @@ pub(in crate::server) fn write_fast_http1_proxy_request_head_into(
     head: &mut Vec<u8>,
 ) -> bool {
     head.clear();
-    let mut extra_cap = request.method.len() + version.len() + variables.proxy_host.len() + 64;
+    let mut extra_cap = request.method.len()
+        + version.len()
+        + variables.proxy_host.len()
+        + usize::from(variables.proxy_host_with_port) * 6
+        + 64;
     for header in request.headers.iter() {
         extra_cap += header.name.len() + header.value.len() + 4;
     }
@@ -128,11 +132,38 @@ pub(in crate::server) fn write_fast_http1_proxy_request_head_into(
     }
     if !host_header_set {
         head.extend_from_slice(b"Host: ");
-        head.extend_from_slice(variables.proxy_host.as_bytes());
+        append_proxy_host_authority(head, variables);
         head.extend_from_slice(b"\r\n");
     }
     head.extend_from_slice(b"\r\n");
     disables_keepalive
+}
+
+fn append_proxy_host_authority(output: &mut Vec<u8>, variables: &Variables) {
+    output.extend_from_slice(variables.proxy_host.as_bytes());
+    if variables.proxy_host_with_port {
+        output.push(b':');
+        let mut digits = [0_u8; 5];
+        let mut index = digits.len();
+        let mut port = variables.proxy_port;
+        loop {
+            index -= 1;
+            digits[index] = b'0' + (port % 10) as u8;
+            port /= 10;
+            if port == 0 {
+                break;
+            }
+        }
+        output.extend_from_slice(&digits[index..]);
+    }
+}
+
+fn proxy_host_authority(variables: &Variables) -> String {
+    if variables.proxy_host_with_port {
+        format!("{}:{}", variables.proxy_host, variables.proxy_port)
+    } else {
+        variables.proxy_host.to_string()
+    }
 }
 
 fn write_proxy_path_into(
@@ -240,7 +271,7 @@ pub(in crate::server) fn build_proxy_request(
         headers.push((header.name.to_string(), value));
     }
     if !host_header_set {
-        headers.push(("Host".into(), variables.proxy_host.clone()));
+        headers.push(("Host".into(), proxy_host_authority(variables)));
     }
     if body_chunked {
         headers.push(("Transfer-Encoding".into(), "chunked".into()));

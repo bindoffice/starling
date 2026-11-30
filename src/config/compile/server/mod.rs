@@ -165,6 +165,8 @@ pub(super) fn compile_server(
         || locations
             .iter()
             .any(|location| !location.context.real_ip_from.is_empty());
+    let has_post_action =
+        context.post_action.is_some() || locations.iter().any(location_has_post_action);
     let default_server_name = Arc::from(names.first().map(ServerName::display).unwrap_or_default());
 
     Ok(ServerConfig {
@@ -176,9 +178,14 @@ pub(super) fn compile_server(
         names: Arc::from(names),
         default_server_name,
         has_real_ip,
+        has_post_action,
         context: Arc::new(context),
         locations,
     })
+}
+
+fn location_has_post_action(location: &LocationConfig) -> bool {
+    location.context.post_action.is_some() || location.nested.iter().any(location_has_post_action)
 }
 
 pub(super) fn compile_location(

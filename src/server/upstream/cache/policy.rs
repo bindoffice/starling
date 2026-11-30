@@ -30,7 +30,9 @@ pub(in crate::server) fn prepare_proxy_cache(
     };
     let zone = variables.proxy_cache().zone(name)?;
     let mut key_variables = variables.clone();
-    key_variables.proxy_host = cache_proxy_host(proxy, &key_variables);
+    key_variables.proxy_host = cache_proxy_host(proxy, &key_variables).into();
+    key_variables.proxy_port = 0;
+    key_variables.proxy_host_with_port = false;
     let key = eval_variables(&context.proxy_cache_key, &key_variables);
     if key.is_empty() || !context.proxy_cache_methods.allows(&request.method) {
         variables.upstream_cache_status = "BYPASS".into();

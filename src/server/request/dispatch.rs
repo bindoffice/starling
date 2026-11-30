@@ -203,7 +203,7 @@ pub(in crate::server) async fn dispatch_http_request(
     } else {
         ""
     };
-    let post_action_env = server_has_post_action(server).then(|| env.clone());
+    let post_action_env = server.has_post_action.then(|| env.clone());
     let mut connection_guard = None;
     let mut processed = if invalid_host {
         let outcome = configured_error_page(
@@ -512,12 +512,4 @@ pub(in crate::server) async fn dispatch_http_request(
         deferred_access_log,
         upgrade: None,
     }))
-}
-
-fn server_has_post_action(server: &ServerConfig) -> bool {
-    server.context.post_action.is_some() || server.locations.iter().any(location_has_post_action)
-}
-
-fn location_has_post_action(location: &LocationConfig) -> bool {
-    location.context.post_action.is_some() || location.nested.iter().any(location_has_post_action)
 }

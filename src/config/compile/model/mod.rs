@@ -269,6 +269,7 @@ pub struct ServerConfig {
     pub names: Arc<[ServerName]>,
     pub default_server_name: Arc<str>,
     pub has_real_ip: bool,
+    pub has_post_action: bool,
     pub context: Arc<EffectiveConfig>,
     pub locations: Vec<LocationConfig>,
 }

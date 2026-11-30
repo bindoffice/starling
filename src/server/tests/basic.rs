@@ -32,6 +32,7 @@ fn variable_expansion_supports_braces_and_headers() {
         names: Arc::from(vec![ServerName::Exact("example.test".into())]),
         default_server_name: Arc::from("example.test"),
         has_real_ip: false,
+        has_post_action: false,
         context: EffectiveConfig {
             prefix: PathBuf::new(),
             root: PathBuf::new(),

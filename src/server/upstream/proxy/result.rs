@@ -30,6 +30,7 @@ pub(in crate::server) struct ProxyUpgrade {
 pub(in crate::server) struct ProxyAttemptTarget<'a> {
     pub(super) host: &'a str,
     pub(super) port: u16,
+    pub(super) started: Instant,
     pub(super) keepalive: Option<&'a UpstreamKeepaliveContext>,
     pub(super) revalidation: Option<&'a CacheRevalidation>,
     pub(super) streaming_allowed: bool,
