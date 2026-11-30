@@ -123,7 +123,7 @@ pub(in crate::server) async fn scgi_request(
                     None
                 };
                 if let (Some(keepalive), Some(connection)) = (keepalive.as_ref(), reusable) {
-                    variables.upstream_keepalive.put_for(
+                    variables.upstream_keepalive().put_for(
                         variables.upstream_keepalive_worker,
                         &keepalive.name,
                         &keepalive.config,
@@ -218,7 +218,7 @@ async fn scgi_attempt_with_keepalive(
     let (host, port) = target;
     let key = scgi_upstream_pool_key(host, port, context, variables);
     let mut connection = match keepalive {
-        Some(keepalive) => variables.upstream_keepalive.take_for(
+        Some(keepalive) => variables.upstream_keepalive().take_for(
             variables.upstream_keepalive_worker,
             &keepalive.name,
             &key,

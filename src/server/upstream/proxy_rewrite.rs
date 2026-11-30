@@ -5,6 +5,177 @@ mod response;
 
 pub(in crate::server) use response::*;
 
+/// Fast path for HTTP/1.x no-body proxy requests: serialize the request head
+/// directly into `head` without allocating a `ProxyRequestMessage` or cloning
+/// request headers. Returns `true` if any outgoing `Connection` header disables
+/// upstream keepalive (`close` or `upgrade`).
+#[allow(clippy::too_many_arguments)]
+pub(in crate::server) fn write_fast_http1_proxy_request_head_into(
+    proxy: &ProxyPassConfig,
+    request: &Request,
+    env: &RequestEnv,
+    location: Option<&LocationConfig>,
+    context: &EffectiveConfig,
+    variables: &Variables,
+    version: &str,
+    head: &mut Vec<u8>,
+) -> bool {
+    head.clear();
+    let mut extra_cap = request.method.len() + version.len() + variables.proxy_host.len() + 64;
+    for header in request.headers.iter() {
+        extra_cap += header.name.len() + header.value.len() + 4;
+    }
+    if head.capacity() < extra_cap {
+        head.reserve(extra_cap - head.len());
+    }
+    head.extend_from_slice(request.method.as_bytes());
+    head.push(b' ');
+    write_proxy_path_into(proxy, env, location, variables, head);
+    head.extend_from_slice(b" HTTP/");
+    head.extend_from_slice(version.as_bytes());
+    head.extend_from_slice(b"\r\n");
+
+    let mut host_header_set = false;
+    let mut disables_keepalive = false;
+    if context.proxy_pass_request_headers {
+        let mut wrote_cookies = false;
+        for header in request.headers.iter() {
+            if should_skip_proxy_request_header(&header.name, &context.proxy_headers) {
+                continue;
+            }
+            if header.name.eq_ignore_ascii_case("cookie") {
+                if wrote_cookies {
+                    continue;
+                }
+                wrote_cookies = true;
+                head.extend_from_slice(header.name.as_bytes());
+                head.extend_from_slice(b": ");
+                let mut first_cookie = true;
+                for other in request.headers.iter() {
+                    if !other.name.eq_ignore_ascii_case("cookie")
+                        || should_skip_proxy_request_header(&other.name, &context.proxy_headers)
+                    {
+                        continue;
+                    }
+                    if !first_cookie {
+                        head.extend_from_slice(b"; ");
+                    }
+                    first_cookie = false;
+                    head.extend_from_slice(other.value.as_bytes());
+                }
+                head.extend_from_slice(b"\r\n");
+                continue;
+            }
+            head.extend_from_slice(header.name.as_bytes());
+            head.extend_from_slice(b": ");
+            head.extend_from_slice(header.value.as_bytes());
+            head.extend_from_slice(b"\r\n");
+        }
+    }
+    let has_configured_cookie = context
+        .proxy_headers
+        .iter()
+        .any(|header| header.name.eq_ignore_ascii_case("cookie"));
+    let mut wrote_configured_cookie = false;
+    for header in &context.proxy_headers {
+        let evaluated_owned;
+        let value: &str = if header.value.contains('$') {
+            evaluated_owned = eval_variables(&header.value, variables);
+            &evaluated_owned
+        } else {
+            &header.value
+        };
+        if value.is_empty() {
+            continue;
+        }
+        if header.name.eq_ignore_ascii_case("host") {
+            host_header_set = true;
+        } else if header.name.eq_ignore_ascii_case("connection") {
+            for token in value.split(',').map(str::trim) {
+                if token.eq_ignore_ascii_case("close") || token.eq_ignore_ascii_case("upgrade") {
+                    disables_keepalive = true;
+                }
+            }
+        } else if has_configured_cookie && header.name.eq_ignore_ascii_case("cookie") {
+            if wrote_configured_cookie {
+                continue;
+            }
+            wrote_configured_cookie = true;
+            head.extend_from_slice(header.name.as_bytes());
+            head.extend_from_slice(b": ");
+            let mut first = true;
+            for other in &context.proxy_headers {
+                if !other.name.eq_ignore_ascii_case("cookie") {
+                    continue;
+                }
+                let other_val = eval_variables(&other.value, variables);
+                if other_val.is_empty() {
+                    continue;
+                }
+                if !first {
+                    head.extend_from_slice(b"; ");
+                }
+                first = false;
+                head.extend_from_slice(other_val.as_bytes());
+            }
+            head.extend_from_slice(b"\r\n");
+            continue;
+        }
+        head.extend_from_slice(header.name.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(value.as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    if !host_header_set {
+        head.extend_from_slice(b"Host: ");
+        head.extend_from_slice(variables.proxy_host.as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"\r\n");
+    disables_keepalive
+}
+
+fn write_proxy_path_into(
+    proxy: &ProxyPassConfig,
+    env: &RequestEnv,
+    location: Option<&LocationConfig>,
+    variables: &Variables,
+    output: &mut Vec<u8>,
+) {
+    if env.valid_location
+        && let Some(uri) = &proxy.uri
+        && !uri.contains('$')
+    {
+        let suffix = match location.map(|location| &location.matcher) {
+            Some(LocationMatcher::Prefix(prefix))
+            | Some(LocationMatcher::PrefixNoRegex(prefix)) => {
+                env.uri.strip_prefix(prefix).unwrap_or_default()
+            }
+            _ => "",
+        };
+        if !uri.starts_with('/') {
+            output.push(b'/');
+        }
+        output.extend_from_slice(uri.as_bytes());
+        if !suffix.is_empty() {
+            for chunk in utf8_percent_encode(suffix, PROXY_PATH_ENCODE_SET) {
+                output.extend_from_slice(chunk.as_bytes());
+            }
+        }
+        if let Some(args) = &env.args
+            && !args.is_empty()
+            && !uri.contains('?')
+            && !suffix.contains('?')
+        {
+            output.push(b'?');
+            output.extend_from_slice(args.as_bytes());
+        }
+        return;
+    }
+    let path = proxy_path(proxy, env, location, variables);
+    output.extend_from_slice(path.as_bytes());
+}
+
 pub(in crate::server) fn build_proxy_request(
     proxy: &ProxyPassConfig,
     request: &Request,

@@ -94,7 +94,7 @@ pub(in crate::server) fn build_tunnel_dispatch(
         tcp_nodelay: context.tcp_nodelay,
         connection_guard: None,
         tls: tls.then(|| Box::new(tls::TunnelTlsConfig::from_context(context, variables))),
-        client_tls_cache: variables.client_tls_cache.clone(),
+        client_tls_cache: variables.client_tls_cache().clone(),
     })
 }
 

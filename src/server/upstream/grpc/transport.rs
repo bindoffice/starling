@@ -69,7 +69,7 @@ where
             ciphers: &context.grpc.ssl_ciphers,
             alpn_protocols: &[b"h2".to_vec()],
         },
-        &variables.client_tls_cache,
+        variables.client_tls_cache(),
     )
     .await
 }

@@ -97,7 +97,7 @@ pub(in crate::server) fn prepare_gateway_cache(
     let ProxyCacheConfig::Zone(name) = &config.cache else {
         return None;
     };
-    let zone = variables.proxy_cache.zone(name)?;
+    let zone = variables.proxy_cache().zone(name)?;
     let key = eval_variables(&config.key, variables);
     if key.is_empty() || !config.methods.allows(&request.method) {
         variables.upstream_cache_status = "BYPASS".into();

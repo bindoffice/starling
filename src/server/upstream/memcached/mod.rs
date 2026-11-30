@@ -70,7 +70,7 @@ pub(in crate::server) async fn memcached_request(
                     guard.record_timing(UpstreamAttemptTiming::response_only(response_time));
                 }
                 if let (Some(keepalive), Some(connection)) = (keepalive.as_ref(), reusable) {
-                    variables.upstream_keepalive.put_for(
+                    variables.upstream_keepalive().put_for(
                         variables.upstream_keepalive_worker,
                         &keepalive.name,
                         &keepalive.config,
@@ -125,7 +125,7 @@ async fn memcached_attempt(
     let (host, port) = target;
     let pool_key = memcached_upstream_pool_key(host, port, context, variables);
     let mut connection = match keepalive {
-        Some(keepalive) => variables.upstream_keepalive.take_for(
+        Some(keepalive) => variables.upstream_keepalive().take_for(
             variables.upstream_keepalive_worker,
             &keepalive.name,
             &pool_key,
@@ -146,7 +146,7 @@ async fn memcached_attempt(
         context,
         keepalive.cloned(),
         variables.upstream_keepalive_worker,
-        variables.upstream_keepalive.clone(),
+        variables.upstream_keepalive().clone(),
     )
     .await?;
     match exchange {

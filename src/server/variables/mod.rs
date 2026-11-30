@@ -62,17 +62,13 @@ pub(super) struct Variables {
     pub(super) headers: Arc<Vec<Header>>,
     pub(super) captures: Vec<String>,
     pub(super) server_names: Arc<[ServerName]>,
-    pub(super) maps: Arc<HashMap<String, Arc<MapVariable>>>,
-    pub(super) geos: Arc<HashMap<String, Arc<GeoVariable>>>,
-    pub(super) split_clients: Arc<HashMap<String, Arc<SplitClientsVariable>>>,
-    pub(super) limits: Arc<Mutex<LimitState>>,
-    pub(super) stats: Arc<ConnectionStats>,
-    pub(super) upstream_keepalive: Arc<UpstreamKeepalivePool>,
+    pub(super) maps: Option<Arc<HashMap<String, Arc<MapVariable>>>>,
+    pub(super) geos: Option<Arc<HashMap<String, Arc<GeoVariable>>>>,
+    pub(super) split_clients: Option<Arc<HashMap<String, Arc<SplitClientsVariable>>>>,
+    pub(super) shared: VariablesSharedRef,
     pub(super) upstream_keepalive_worker: usize,
     pub(super) upstream_keepalive_generation: u64,
-    pub(super) proxy_cache: Arc<ProxyCacheRegistry>,
-    pub(super) client_tls_cache: Arc<ClientTlsConfigCache>,
-    pub(super) error_logs: Option<RequestErrorLogs>,
+    pub(super) error_logs: Option<HttpErrorLoggers>,
     pub(super) rewrite_logger: Option<Arc<Logger>>,
     pub(super) rewrite_log: bool,
     pub(super) uninitialized_variable_warn: bool,
@@ -83,55 +79,106 @@ pub(super) struct Variables {
     pub(super) cold: VariablesCold,
 }
 
+#[derive(Clone)]
+pub(in crate::server) enum VariablesSharedRef {
+    State(SharedState),
+    #[cfg(test)]
+    Custom(Box<VariablesShared>),
+}
+
+impl VariablesSharedRef {
+    #[inline]
+    pub(in crate::server) fn limits(&self) -> &Arc<Mutex<LimitState>> {
+        match self {
+            Self::State(state) => &state.limits,
+            #[cfg(test)]
+            Self::Custom(shared) => &shared.limits,
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn stats(&self) -> &Arc<ConnectionStats> {
+        match self {
+            Self::State(state) => &state.stats,
+            #[cfg(test)]
+            Self::Custom(shared) => &shared.stats,
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn upstream_keepalive(&self) -> &Arc<UpstreamKeepalivePool> {
+        match self {
+            Self::State(state) => &state.upstream_keepalive,
+            #[cfg(test)]
+            Self::Custom(shared) => &shared.upstream_keepalive,
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn proxy_cache(&self) -> &Arc<ProxyCacheRegistry> {
+        match self {
+            Self::State(state) => &state.proxy_cache,
+            #[cfg(test)]
+            Self::Custom(shared) => &shared.proxy_cache,
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn client_tls_cache(&self) -> &Arc<ClientTlsConfigCache> {
+        match self {
+            Self::State(state) => &state.client_tls_cache,
+            #[cfg(test)]
+            Self::Custom(shared) => &shared.client_tls_cache,
+        }
+    }
+
+    #[inline]
+    pub(in crate::server) fn default_logger(&self) -> Option<&Arc<Logger>> {
+        match self {
+            Self::State(state) => Some(&state.logger),
+            #[cfg(test)]
+            Self::Custom(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn make_custom(&mut self) -> &mut VariablesShared {
+        if let Self::State(state) = self {
+            *self = Self::Custom(Box::new(VariablesShared {
+                limits: state.limits.clone(),
+                stats: state.stats.clone(),
+                upstream_keepalive: state.upstream_keepalive.clone(),
+                proxy_cache: state.proxy_cache.clone(),
+                client_tls_cache: state.client_tls_cache.clone(),
+            }));
+        }
+        match self {
+            Self::Custom(shared) => shared,
+            Self::State(_) => unreachable!(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone)]
 pub(in crate::server) struct VariablesShared {
     pub(in crate::server) limits: Arc<Mutex<LimitState>>,
     pub(in crate::server) stats: Arc<ConnectionStats>,
     pub(in crate::server) upstream_keepalive: Arc<UpstreamKeepalivePool>,
-    pub(in crate::server) upstream_keepalive_worker: usize,
-    pub(in crate::server) upstream_keepalive_generation: u64,
     pub(in crate::server) proxy_cache: Arc<ProxyCacheRegistry>,
     pub(in crate::server) client_tls_cache: Arc<ClientTlsConfigCache>,
 }
 
+#[cfg(test)]
 impl Default for VariablesShared {
     fn default() -> Self {
         Self {
             limits: Arc::new(Mutex::new(LimitState::default())),
             stats: Arc::new(ConnectionStats::default()),
             upstream_keepalive: Arc::new(UpstreamKeepalivePool::default()),
-            upstream_keepalive_worker: 0,
-            upstream_keepalive_generation: 0,
             proxy_cache: Arc::new(ProxyCacheRegistry::default()),
             client_tls_cache: Arc::new(ClientTlsConfigCache::default()),
         }
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct RequestErrorLogs {
-    default: Arc<Logger>,
-    by_targets: Arc<HashMap<Vec<crate::config::LogTarget>, Arc<Logger>>>,
-}
-
-impl RequestErrorLogs {
-    pub(super) fn new(
-        default: Arc<Logger>,
-        by_targets: Arc<HashMap<Vec<crate::config::LogTarget>, Arc<Logger>>>,
-    ) -> Self {
-        Self {
-            default,
-            by_targets,
-        }
-    }
-
-    fn for_context(&self, context: &EffectiveConfig) -> Arc<Logger> {
-        if context.error_logs.is_empty() {
-            return self.default.clone();
-        }
-        self.by_targets
-            .get(&context.error_logs)
-            .cloned()
-            .unwrap_or_else(|| self.default.clone())
     }
 }
 
@@ -181,7 +228,9 @@ impl Variables {
             server,
             local,
             remote,
-            VariablesShared::default(),
+            VariablesSharedRef::Custom(Box::default()),
+            0,
+            0,
             None,
             false,
             None,
@@ -200,7 +249,8 @@ impl Variables {
         host: String,
         server: &ServerConfig,
         connection: &ConnectionAddresses,
-        shared: VariablesShared,
+        state: &SharedState,
+        upstream_keepalive_generation: u64,
         request_length: Option<u64>,
     ) -> Self {
         Self::new_with_shared(
@@ -209,7 +259,9 @@ impl Variables {
             server,
             &connection.local,
             &connection.remote,
-            shared,
+            VariablesSharedRef::State(state.clone()),
+            state.upstream_keepalive_worker,
+            upstream_keepalive_generation,
             request_length,
             true,
             Some(connection),
@@ -223,7 +275,9 @@ impl Variables {
         server: &ServerConfig,
         local: &L,
         remote: &R,
-        shared: VariablesShared,
+        shared: VariablesSharedRef,
+        upstream_keepalive_worker: usize,
+        upstream_keepalive_generation: u64,
         request_length: Option<u64>,
         dispatch: bool,
         addresses: Option<&ConnectionAddresses>,
@@ -325,16 +379,13 @@ impl Variables {
             headers: request.headers.clone(),
             captures: Vec::new(),
             server_names: server.names.clone(),
-            maps: server.context.maps.clone(),
-            geos: server.context.geos.clone(),
-            split_clients: server.context.split_clients.clone(),
-            limits: shared.limits,
-            stats: shared.stats,
-            upstream_keepalive: shared.upstream_keepalive,
-            upstream_keepalive_worker: shared.upstream_keepalive_worker,
-            upstream_keepalive_generation: shared.upstream_keepalive_generation,
-            proxy_cache: shared.proxy_cache,
-            client_tls_cache: shared.client_tls_cache,
+            maps: (!server.context.maps.is_empty()).then(|| server.context.maps.clone()),
+            geos: (!server.context.geos.is_empty()).then(|| server.context.geos.clone()),
+            split_clients: (!server.context.split_clients.is_empty())
+                .then(|| server.context.split_clients.clone()),
+            shared,
+            upstream_keepalive_worker,
+            upstream_keepalive_generation,
             error_logs: None,
             rewrite_logger: None,
             rewrite_log: false,
@@ -370,9 +421,17 @@ impl Variables {
     }
 
     pub(super) fn error_logger_for(&self, context: &EffectiveConfig) -> Option<Arc<Logger>> {
-        self.error_logs
-            .as_ref()
-            .map(|logs| logs.for_context(context))
+        if !context.error_logs.is_empty()
+            && let Some(by_targets) = &self.error_logs
+            && let Some(logger) = by_targets.get(&context.error_logs)
+        {
+            return Some(logger.clone());
+        }
+        self.shared.default_logger().cloned()
+    }
+
+    pub(super) fn default_logger(&self) -> Option<&Logger> {
+        self.shared.default_logger().map(Arc::as_ref)
     }
 
     pub(super) fn set_variable_warning_context(
@@ -384,12 +443,57 @@ impl Variables {
         self.uninitialized_variable_warn = context.uninitialized_variable_warn;
     }
 
+    pub(super) fn update_warning_context_for(&mut self, context: &EffectiveConfig) {
+        self.uninitialized_variable_warn = context.uninitialized_variable_warn;
+        if !context.error_logs.is_empty() {
+            self.rewrite_logger = self.error_logger_for(context);
+        } else if self.rewrite_logger.is_some() {
+            self.rewrite_logger = None;
+        }
+    }
+
     pub(super) fn rewrite_log_enabled(&self) -> bool {
         self.rewrite_log
             || self
                 .rewrite_logger
-                .as_ref()
+                .as_deref()
+                .or_else(|| self.default_logger())
                 .is_some_and(|logger| logger.enabled(LogLevel::Debug))
+    }
+
+    #[inline]
+    pub(in crate::server) fn limits(&self) -> &Arc<Mutex<LimitState>> {
+        self.shared.limits()
+    }
+
+    #[inline]
+    pub(in crate::server) fn stats(&self) -> &Arc<ConnectionStats> {
+        self.shared.stats()
+    }
+
+    #[inline]
+    pub(in crate::server) fn upstream_keepalive(&self) -> &Arc<UpstreamKeepalivePool> {
+        self.shared.upstream_keepalive()
+    }
+
+    #[inline]
+    pub(in crate::server) fn proxy_cache(&self) -> &Arc<ProxyCacheRegistry> {
+        self.shared.proxy_cache()
+    }
+
+    #[inline]
+    pub(in crate::server) fn client_tls_cache(&self) -> &Arc<ClientTlsConfigCache> {
+        self.shared.client_tls_cache()
+    }
+
+    #[cfg(test)]
+    pub(in crate::server) fn set_limits(&mut self, limits: Arc<Mutex<LimitState>>) {
+        self.shared.make_custom().limits = limits;
+    }
+
+    #[cfg(test)]
+    pub(in crate::server) fn set_upstream_keepalive(&mut self, pool: Arc<UpstreamKeepalivePool>) {
+        self.shared.make_custom().upstream_keepalive = pool;
     }
 
     pub(super) fn request_id_value(&self) -> &str {

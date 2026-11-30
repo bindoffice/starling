@@ -41,18 +41,14 @@ fn collect_location_error_logs(
     }
 }
 
-pub(in crate::server) fn http_logger_for_context(
-    state: &SharedState,
+pub(in crate::server) fn http_logger_override_for_context(
     http_error_loggers: &HttpErrorLoggers,
     context: &EffectiveConfig,
-) -> Arc<Logger> {
-    if context.error_logs.is_empty() {
-        return state.logger.clone();
+) -> Option<Arc<Logger>> {
+    if context.error_logs.is_empty() || http_error_loggers.is_empty() {
+        return None;
     }
-    http_error_loggers
-        .get(&context.error_logs)
-        .cloned()
-        .unwrap_or_else(|| state.logger.clone())
+    http_error_loggers.get(&context.error_logs).cloned()
 }
 
 pub(in crate::server) fn reopen_http_error_loggers(state: &SharedState) {

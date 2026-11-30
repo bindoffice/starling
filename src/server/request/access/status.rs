@@ -16,13 +16,13 @@ pub(in crate::server) fn stub_status_response(
     }
     let body = format!(
         "Active connections: {} \nserver accepts handled requests\n {} {} {} \nReading: {} Writing: {} Waiting: {} \n",
-        variables.stats.active(),
-        variables.stats.accepted(),
-        variables.stats.handled(),
-        variables.stats.requests(),
-        variables.stats.reading(),
-        variables.stats.writing(),
-        variables.stats.waiting(),
+        variables.stats().active(),
+        variables.stats().accepted(),
+        variables.stats().handled(),
+        variables.stats().requests(),
+        variables.stats().reading(),
+        variables.stats().writing(),
+        variables.stats().waiting(),
     );
     Response::bytes(200, "text/plain", body)
 }

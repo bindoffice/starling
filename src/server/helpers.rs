@@ -133,25 +133,25 @@ pub(in crate::server) fn request_length(request: &Request) -> u64 {
 }
 
 pub(in crate::server) fn hostname() -> Arc<str> {
-    static HOSTNAME: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
-    HOSTNAME.get_or_init(compute_hostname).clone()
+    static HOSTNAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    thread_local! {
+        static THREAD_HOSTNAME: Arc<str> = Arc::from(HOSTNAME.get_or_init(compute_hostname).as_str());
+    }
+    THREAD_HOSTNAME.with(Arc::clone)
 }
 
-fn compute_hostname() -> Arc<str> {
+fn compute_hostname() -> String {
     std::env::var("HOSTNAME")
         .ok()
         .filter(|value| !value.is_empty())
-        .map(Arc::from)
         .unwrap_or_else(|| {
             #[cfg(unix)]
-            let hostname = Arc::from(
-                rustix::system::uname()
-                    .nodename()
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+            let hostname = rustix::system::uname()
+                .nodename()
+                .to_string_lossy()
+                .into_owned();
             #[cfg(not(unix))]
-            let hostname = Arc::from("localhost");
+            let hostname = "localhost".to_string();
             hostname
         })
 }

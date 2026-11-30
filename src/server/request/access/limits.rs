@@ -26,7 +26,7 @@ pub(in crate::server) async fn apply_limit_req(
             continue;
         }
         applied = true;
-        let Ok(mut state) = variables.limits.lock() else {
+        let Ok(mut state) = variables.limits().lock() else {
             return Some(error_response(500));
         };
         let decision = consume_request_limit(&mut state, limit, &key, now);
@@ -132,7 +132,7 @@ pub(in crate::server) fn acquire_connection_limits(
         .client_abort
         .as_ref()
         .and_then(ClientAbortState::socket);
-    let mut guard = ConnectionLimitGuard::new(variables.limits.clone(), socket);
+    let mut guard = ConnectionLimitGuard::new(variables.limits().clone(), socket);
     let logger = variables.error_logger_for(context);
     let mut applied = false;
     let mut dry_run_rejected = false;

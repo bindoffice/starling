@@ -5,21 +5,11 @@ pub(in crate::server) fn can_reuse_proxy_connection(
     outgoing: &ProxyRequestMessage,
     version: &str,
 ) -> bool {
-    if version != "1.1" || response.version != "HTTP/1.1" || response.status == 101 {
-        return false;
-    }
-    if header_has_token(
+    let request_disables_keepalive = header_has_token(
         outgoing
             .headers
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str())),
-        "connection",
-        "close",
-    ) || header_has_token(
-        response
-            .headers
-            .iter()
-            .map(|header| (header.name.as_str(), header.value.as_str())),
         "connection",
         "close",
     ) || header_has_token(
@@ -29,6 +19,29 @@ pub(in crate::server) fn can_reuse_proxy_connection(
             .map(|(name, value)| (name.as_str(), value.as_str())),
         "connection",
         "upgrade",
+    );
+    can_reuse_proxy_connection_flags(response, request_disables_keepalive, version)
+}
+
+pub(in crate::server) fn can_reuse_proxy_connection_flags(
+    response: &UpstreamResponse,
+    request_disables_keepalive: bool,
+    version: &str,
+) -> bool {
+    if version != "1.1"
+        || response.version != "HTTP/1.1"
+        || response.status == 101
+        || request_disables_keepalive
+    {
+        return false;
+    }
+    if header_has_token(
+        response
+            .headers
+            .iter()
+            .map(|header| (header.name.as_str(), header.value.as_str())),
+        "connection",
+        "close",
     ) || header_has_token(
         response
             .headers
@@ -70,14 +83,15 @@ pub(super) fn deferred_stream_connection(
     }
 }
 
-pub(super) fn can_reuse_stream_head(
-    outgoing: &ProxyRequestMessage,
+pub(super) fn can_reuse_stream_head_flags(
+    request_disables_keepalive: bool,
     request_version: &str,
     head: &UpstreamResponseHead,
 ) -> bool {
     if request_version != "1.1"
         || head.version != "HTTP/1.1"
         || head.status == 101
+        || request_disables_keepalive
         || !matches!(
             head.body_kind,
             UpstreamBodyKind::ContentLength(_) | UpstreamBodyKind::Chunked
@@ -86,20 +100,6 @@ pub(super) fn can_reuse_stream_head(
         return false;
     }
     !header_has_token(
-        outgoing
-            .headers
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str())),
-        "connection",
-        "close",
-    ) && !header_has_token(
-        outgoing
-            .headers
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str())),
-        "connection",
-        "upgrade",
-    ) && !header_has_token(
         head.headers
             .iter()
             .map(|header| (header.name.as_str(), header.value.as_str())),

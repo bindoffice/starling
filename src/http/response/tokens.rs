@@ -20,10 +20,7 @@ pub(crate) fn prepare_response_headers(response: &mut Response, tokens: ServerTo
         response.set_content_length();
     }
     if response.header("Date").is_none() {
-        response.set_header_static(
-            "Date",
-            httpdate::fmt_http_date(std::time::SystemTime::now()),
-        );
+        response.set_header_static("Date", cached_current_http_date());
     }
     if response.header("Server").is_none() {
         response.set_header_static("Server", server_software(tokens));
@@ -54,4 +51,27 @@ fn server_software(tokens: ServerTokens) -> &'static str {
         ServerTokens::On => SERVER_SOFTWARE,
         ServerTokens::Build => SERVER_SOFTWARE_BUILD,
     }
+}
+
+fn cached_current_http_date() -> String {
+    use std::cell::RefCell;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    thread_local! {
+        static LAST_DATE: RefCell<(u64, String)> = const { RefCell::new((u64::MAX, String::new())) };
+    }
+
+    let now = SystemTime::now();
+    let secs = now
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    LAST_DATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.0 != secs {
+            guard.0 = secs;
+            guard.1 = httpdate::fmt_http_date(now);
+        }
+        guard.1.clone()
+    })
 }

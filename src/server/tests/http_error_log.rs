@@ -69,7 +69,11 @@ async fn selects_the_inherited_or_overridden_http_error_logger() {
             panic!("expected an HTTP response");
         };
         assert_eq!(outcome.response.status, 204);
-        outcome.error_logger.log(LogLevel::Info, message);
+        outcome
+            .error_logger
+            .as_deref()
+            .unwrap_or(&state.logger)
+            .log(LogLevel::Info, message);
     }
 
     let http_log = std::fs::read_to_string(prefix.join("logs/http.log")).unwrap();

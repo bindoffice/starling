@@ -5,9 +5,10 @@ mod write;
 mod write_file;
 
 pub(in crate::server) use reuse::{
-    can_reuse_proxy_connection, header_has_token, spawn_stream_connection_reuse,
+    can_reuse_proxy_connection, can_reuse_proxy_connection_flags, header_has_token,
+    spawn_stream_connection_reuse,
 };
-use reuse::{can_reuse_stream_head, deferred_stream_connection};
+use reuse::{can_reuse_stream_head_flags, deferred_stream_connection};
 #[cfg(test)]
 pub(in crate::server) use write::write_proxy_request;
 use write_file::write_proxy_request_to_upstream;
@@ -99,6 +100,46 @@ pub(in crate::server) async fn open_proxy_upstream_io(
     Ok(io)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(in crate::server) async fn timed_fast_http1_proxy_exchange(
+    mut connection: UpstreamConnection,
+    request_method: &str,
+    request_disables_keepalive: bool,
+    version: &str,
+    needs_flush: bool,
+    context: &EffectiveConfig,
+    limit_rate: u64,
+    streaming_allowed: bool,
+    stream_reuse_allowed: bool,
+) -> Result<ConnectionProxyOutcome, ProxyFailure> {
+    connection.requests = connection.requests.saturating_add(1);
+    write_all_with_timeout(
+        &mut connection.reader,
+        &connection.head_scratch,
+        context.proxy_send_timeout,
+    )
+    .await
+    .map_err(proxy_failure_from_io)?;
+    if needs_flush {
+        flush_with_timeout(&mut connection.reader, context.proxy_send_timeout)
+            .await
+            .map_err(proxy_failure_from_io)?;
+    }
+    read_and_finish_proxy_response(
+        connection,
+        request_method,
+        request_disables_keepalive,
+        version,
+        None,
+        false,
+        context,
+        limit_rate,
+        streaming_allowed,
+        stream_reuse_allowed,
+    )
+    .await
+}
+
 pub(in crate::server) async fn timed_connection_proxy_exchange(
     mut connection: UpstreamConnection,
     outgoing: &ProxyRequestMessage,
@@ -125,6 +166,53 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
             true
         }
     };
+    let request_disables_keepalive = !can_reuse_outgoing_headers(outgoing);
+    read_and_finish_proxy_response(
+        connection,
+        &outgoing.method,
+        request_disables_keepalive,
+        version,
+        write_error,
+        write_incomplete,
+        context,
+        limit_rate,
+        streaming_allowed,
+        stream_reuse_allowed,
+    )
+    .await
+}
+
+fn can_reuse_outgoing_headers(outgoing: &ProxyRequestMessage) -> bool {
+    !header_has_token(
+        outgoing
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+        "connection",
+        "close",
+    ) && !header_has_token(
+        outgoing
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+        "connection",
+        "upgrade",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn read_and_finish_proxy_response(
+    mut connection: UpstreamConnection,
+    request_method: &str,
+    request_disables_keepalive: bool,
+    version: &str,
+    write_error: Option<io::Error>,
+    write_incomplete: bool,
+    context: &EffectiveConfig,
+    limit_rate: u64,
+    streaming_allowed: bool,
+    stream_reuse_allowed: bool,
+) -> Result<ConnectionProxyOutcome, ProxyFailure> {
     let head_result = {
         let sleep = connection.read_sleep.take();
         let mut reader =
@@ -142,7 +230,7 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
         Ok(head) => head,
         Err(error) => return Err(proxy_failure_from_io(write_error.unwrap_or(error))),
     };
-    if outgoing.method.eq_ignore_ascii_case("HEAD") {
+    if request_method.eq_ignore_ascii_case("HEAD") {
         head.body_kind = UpstreamBodyKind::None;
     }
     let header_time = head.header_time;
@@ -183,14 +271,14 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
             header_time,
         });
     }
-    let body_streaming_allowed = streaming_allowed && !outgoing.method.eq_ignore_ascii_case("HEAD");
+    let body_streaming_allowed = streaming_allowed && !request_method.eq_ignore_ascii_case("HEAD");
     if body_streaming_allowed
         && head.body_kind != UpstreamBodyKind::None
         && can_stream_response(context, head.status, &head.headers)
     {
         let stream_reuse = stream_reuse_allowed
             && !write_incomplete
-            && can_reuse_stream_head(outgoing, version, &head);
+            && can_reuse_stream_head_flags(request_disables_keepalive, version, &head);
         let (reuse_tx, reuse_rx) = deferred_stream_connection(stream_reuse);
         let body = spawn_http1_body_stream(
             connection,
@@ -223,7 +311,7 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
             UpstreamBodyKind::ContentLength(length) if length > threshold => {
                 let stream_reuse = stream_reuse_allowed
                     && !write_incomplete
-                    && can_reuse_stream_head(outgoing, version, &head);
+                    && can_reuse_stream_head_flags(request_disables_keepalive, version, &head);
                 let rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));
                 let (prefix, rate) = streaming_prefetch::prefetch_content_length(
                     &mut connection.reader,
@@ -263,7 +351,7 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
             UpstreamBodyKind::Chunked => {
                 let stream_reuse = stream_reuse_allowed
                     && !write_incomplete
-                    && can_reuse_stream_head(outgoing, version, &head);
+                    && can_reuse_stream_head_flags(request_disables_keepalive, version, &head);
                 let rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));
                 match streaming_prefetch::prefetch_chunked(
                     &mut connection.reader,

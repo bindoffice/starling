@@ -174,10 +174,8 @@ pub(super) async fn serve_content(
         }
         Some(ContentHandlerKind::Proxy) => {
             if let Some(proxy) = &context.proxy_pass {
-                let result = Box::pin(proxy_request(
-                    proxy, http, request, env, location, context, variables,
-                ))
-                .await;
+                let result =
+                    proxy_request(proxy, http, request, env, location, context, variables).await;
                 upgrade = result.upgrade.map(Box::new);
                 result.response
             } else {

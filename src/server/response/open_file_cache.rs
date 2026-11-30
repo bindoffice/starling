@@ -314,9 +314,19 @@ impl OpenFileCache {
     }
 }
 
-fn read_small_file(file: File, length: u64) -> io::Result<Vec<u8>> {
-    let mut body = Vec::with_capacity(length as usize);
-    file.take(length).read_to_end(&mut body)?;
+fn read_small_file(mut file: File, length: u64) -> io::Result<Vec<u8>> {
+    let target = length as usize;
+    let mut body = vec![0_u8; target];
+    let mut filled = 0;
+    while filled < target {
+        match file.read(&mut body[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    body.truncate(filled);
     Ok(body)
 }
 

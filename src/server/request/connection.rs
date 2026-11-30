@@ -331,7 +331,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             &head,
             invalid_host,
             body_timeout,
-            client_abort.clone(),
+            &client_abort,
         );
         let body_stream = body_task.as_ref().map(Http1BodyTask::stream);
         let request_length = head.request_length;
@@ -424,23 +424,18 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             break;
         };
         let mut outcome;
-        let request_logger;
         match action {
             DispatchAction::Response(selected) => {
-                request_logger = selected.error_logger.clone();
                 outcome = selected;
             }
             DispatchAction::Tunnel(tunnel) => {
-                let tunnel_logger = tunnel
-                    .error_logger
-                    .clone()
-                    .unwrap_or_else(|| state.logger.clone());
-                request_logger = tunnel_logger.clone();
+                let tunnel_logger_override = tunnel.error_logger.clone();
+                let tunnel_logger = tunnel_logger_override.as_deref().unwrap_or(&state.logger);
                 close_http1_body(&mut body_task).await;
                 if let Some(control) = &control
                     && let Err(err) = control.apply_nodelay_once(tunnel.tcp_nodelay)
                 {
-                    request_logger.log(
+                    tunnel_logger.log(
                         LogLevel::Alert,
                         format!("setsockopt(TCP_NODELAY) failed: {err}"),
                     );
@@ -455,7 +450,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                     &mut tunnel_reader,
                     &mut write_half,
                     tunnel,
-                    &tunnel_logger,
+                    tunnel_logger,
                     &remote,
                     control.as_ref(),
                 )
@@ -463,6 +458,8 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 break;
             }
         }
+        let request_logger_override = outcome.error_logger.clone();
+        let request_logger: &Logger = request_logger_override.as_deref().unwrap_or(&state.logger);
         if client_closed_during_dispatch {
             close_http1_body(&mut body_task).await;
             let mut response = outcome.response;
@@ -501,7 +498,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 *proxy_upgrade,
                 &request,
                 control.as_ref(),
-                &request_logger,
+                request_logger,
                 &remote,
             )
             .await;

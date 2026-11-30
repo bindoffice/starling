@@ -33,7 +33,7 @@ pub(in crate::server) async fn dispatch_http_request(
             response: error_response(404),
             response_prepared: false,
             response_chunked: false,
-            error_logger: state.logger.clone(),
+            error_logger: None,
             keepalive_timeout: Duration::ZERO,
             keepalive_min_timeout: Duration::ZERO,
             keep_alive: false,
@@ -100,15 +100,8 @@ pub(in crate::server) async fn dispatch_http_request(
         host,
         server,
         &connection,
-        VariablesShared {
-            limits: state.limits.clone(),
-            stats: state.stats.clone(),
-            upstream_keepalive: state.upstream_keepalive.clone(),
-            upstream_keepalive_worker: state.upstream_keepalive_worker,
-            upstream_keepalive_generation,
-            proxy_cache: state.proxy_cache.clone(),
-            client_tls_cache: state.client_tls_cache.clone(),
-        },
+        state,
+        upstream_keepalive_generation,
         effective_request_length,
     );
     variables.connection_id = Some(connection_request.connection_id);
@@ -116,10 +109,9 @@ pub(in crate::server) async fn dispatch_http_request(
     variables.pipelined = connection_request.pipelined;
     variables.connection_started = Some(connection_request.started);
     set_server_name_captures(&mut variables, server);
-    variables.error_logs = Some(RequestErrorLogs::new(
-        state.logger.clone(),
-        http_error_loggers.clone(),
-    ));
+    if !http_error_loggers.is_empty() {
+        variables.error_logs = Some(http_error_loggers.clone());
+    }
     variables.client_abort = client_abort;
     apply_connection_variables(&mut variables, &connection);
     let mut env = RequestEnv {
@@ -156,7 +148,7 @@ pub(in crate::server) async fn dispatch_http_request(
                 variables.args.clear();
                 variables.status = 400;
                 let error_logger =
-                    http_logger_for_context(state, http_error_loggers, &server.context);
+                    http_logger_override_for_context(http_error_loggers, &server.context);
                 let response = error_response(400);
                 log_access(http, &server.context, &variables);
                 return Some(DispatchAction::Response(DispatchOutcome {
@@ -242,8 +234,7 @@ pub(in crate::server) async fn dispatch_http_request(
         )
         .await
     };
-    let processed_logger = variables.error_logger_for(&processed.context);
-    variables.set_variable_warning_context(&processed.context, processed_logger);
+    variables.update_warning_context_for(&processed.context);
     let max_body = effective_request_body_limit(&processed.context);
     let mut response = if max_body != 0 && request.buffered_body_len() > max_body {
         error_response(413)
@@ -255,17 +246,14 @@ pub(in crate::server) async fn dispatch_http_request(
         variables.body_bytes_sent = 0;
         let tunnel = match build_tunnel_dispatch(http, &processed.context, &mut variables) {
             Ok(mut tunnel) => {
-                tunnel.error_logger = Some(http_logger_for_context(
-                    state,
-                    http_error_loggers,
-                    &processed.context,
-                ));
+                tunnel.error_logger =
+                    http_logger_override_for_context(http_error_loggers, &processed.context);
                 tunnel.connection_guard = connection_guard.take();
                 tunnel
             }
             Err(response) => {
                 let error_logger =
-                    http_logger_for_context(state, http_error_loggers, &processed.context);
+                    http_logger_override_for_context(http_error_loggers, &processed.context);
                 return Some(DispatchAction::Response(DispatchOutcome {
                     response: *response,
                     response_prepared: false,
@@ -319,7 +307,7 @@ pub(in crate::server) async fn dispatch_http_request(
                 variables: variables.clone(),
             })
         });
-        let error_logger = http_logger_for_context(state, http_error_loggers, &processed.context);
+        let error_logger = http_logger_override_for_context(http_error_loggers, &processed.context);
         return Some(DispatchAction::Response(DispatchOutcome {
             response,
             response_prepared: false,
@@ -378,8 +366,7 @@ pub(in crate::server) async fn dispatch_http_request(
         replaced.inherit_early_hints_from(&response);
         response = replaced;
         processed.context = outcome.context;
-        let processed_logger = variables.error_logger_for(&processed.context);
-        variables.set_variable_warning_context(&processed.context, processed_logger);
+        variables.update_warning_context_for(&processed.context);
     }
     apply_addition(
         http,
@@ -419,8 +406,7 @@ pub(in crate::server) async fn dispatch_http_request(
         replaced.inherit_early_hints_from(&response);
         response = replaced;
         processed.context = outcome.context;
-        let processed_logger = variables.error_logger_for(&processed.context);
-        variables.set_variable_warning_context(&processed.context, processed_logger);
+        variables.update_warning_context_for(&processed.context);
     }
     apply_expires(&mut response, &processed.context, &variables);
     apply_response_headers(&mut response, &processed.context, request, &mut variables);
@@ -503,7 +489,7 @@ pub(in crate::server) async fn dispatch_http_request(
         );
     }
 
-    let error_logger = http_logger_for_context(state, http_error_loggers, &processed.context);
+    let error_logger = http_logger_override_for_context(http_error_loggers, &processed.context);
     Some(DispatchAction::Response(DispatchOutcome {
         response,
         response_prepared: true,

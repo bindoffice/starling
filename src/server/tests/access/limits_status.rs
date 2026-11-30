@@ -185,12 +185,12 @@ fn tracks_connection_limit_guards() {
     let local: SocketAddr = "127.0.0.1:18113".parse().unwrap();
     let limits = Arc::new(Mutex::new(LimitState::default()));
     let mut first = Variables::new(&request, "localhost", server, &local, &remote);
-    first.limits = limits.clone();
+    first.set_limits(limits.clone());
     let guard = acquire_connection_limits(context, &mut first).expect("first connection");
     assert_eq!(first.limit_conn_status, "PASSED");
 
     let mut second = Variables::new(&request, "localhost", server, &local, &remote);
-    second.limits = limits.clone();
+    second.set_limits(limits.clone());
     assert_eq!(
         acquire_connection_limits(context, &mut second).err(),
         Some(503)
@@ -199,7 +199,7 @@ fn tracks_connection_limit_guards() {
 
     drop(guard);
     let mut third = Variables::new(&request, "localhost", server, &local, &remote);
-    third.limits = limits;
+    third.set_limits(limits);
     assert!(acquire_connection_limits(context, &mut third).is_ok());
     let _ = std::fs::remove_dir_all(prefix);
 }
@@ -253,7 +253,7 @@ async fn releases_a_connection_limit_owner_after_its_client_closes() {
     let (_accepted, control) = ClientSocketControl::attach_tcp(accepted).unwrap();
 
     let mut first = Variables::new(&request, "localhost", server, &local, &remote);
-    first.limits = limits.clone();
+    first.set_limits(limits.clone());
     first.client_abort = Some(ClientAbortState::with_socket(control));
     let first_guard = acquire_connection_limits(context, &mut first).expect("first connection");
 
@@ -261,7 +261,7 @@ async fn releases_a_connection_limit_owner_after_its_client_closes() {
     tokio::task::yield_now().await;
 
     let mut second = Variables::new(&request, "localhost", server, &local, &remote);
-    second.limits = limits;
+    second.set_limits(limits);
     assert!(acquire_connection_limits(context, &mut second).is_ok());
     drop(first_guard);
     let _ = std::fs::remove_dir_all(prefix);
@@ -305,7 +305,7 @@ async fn keeps_connection_limit_guard_alive_after_request_processing() {
     let local: SocketAddr = "127.0.0.1:18119".parse().unwrap();
     let limits = Arc::new(Mutex::new(LimitState::default()));
     let mut variables = Variables::new(&request, "localhost", server, &local, &remote);
-    variables.limits = limits.clone();
+    variables.set_limits(limits.clone());
     let env = RequestEnv {
         uri: "/".into(),
         args: None,
@@ -333,7 +333,7 @@ async fn keeps_connection_limit_guard_alive_after_request_processing() {
     assert!(connection_guard.is_some());
 
     let mut second = Variables::new(&request, "localhost", server, &local, &remote);
-    second.limits = limits.clone();
+    second.set_limits(limits.clone());
     assert_eq!(
         acquire_connection_limits(&server.locations[0].context, &mut second).err(),
         Some(503)
@@ -341,7 +341,7 @@ async fn keeps_connection_limit_guard_alive_after_request_processing() {
 
     drop(connection_guard);
     let mut third = Variables::new(&request, "localhost", server, &local, &remote);
-    third.limits = limits;
+    third.set_limits(limits);
     assert!(acquire_connection_limits(&server.locations[0].context, &mut third).is_ok());
     let _ = std::fs::remove_dir_all(prefix);
 }

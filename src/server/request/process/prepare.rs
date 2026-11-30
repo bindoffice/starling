@@ -33,11 +33,11 @@ pub(super) async fn prepare_request<'a>(
             variables.args.clear();
             variables.args.push_str(env_args);
         }
-        let mut server_context = server.context.clone();
-        let server_logger = variables.error_logger_for(&server_context);
-        variables.set_variable_warning_context(&server_context, server_logger.clone());
-        let run_server_script = run_server_rewrite && !server_context.rewrite_actions.is_empty();
-        if run_server_script {
+        let run_server_script = run_server_rewrite && !server.context.rewrite_actions.is_empty();
+        let mut server_context = if run_server_script {
+            let mut server_context = server.context.clone();
+            let server_logger = variables.error_logger_for(&server_context);
+            variables.set_variable_warning_context(&server_context, server_logger.clone());
             prepare_userid_variables(&server_context, variables);
             refresh_variables(&env, None, variables, &server_context);
             if !server_may_stream_request_body(server) {
@@ -88,7 +88,11 @@ pub(super) async fn prepare_request<'a>(
                 RewriteOutcome::Break | RewriteOutcome::None => {}
             }
             refresh_variables(&env, None, variables, &server_context);
-        }
+            Some(server_context)
+        } else {
+            variables.update_warning_context_for(&server.context);
+            None
+        };
 
         let location =
             resolve_location_with_variables(&server.locations, &env.uri, Some(variables));
@@ -101,11 +105,22 @@ pub(super) async fn prepare_request<'a>(
         let mut context = location
             .as_ref()
             .map(|location| location.context.clone())
-            .unwrap_or_else(|| server_context.clone());
+            .unwrap_or_else(|| {
+                server_context
+                    .take()
+                    .unwrap_or_else(|| server.context.clone())
+            });
         apply_limit_except(&mut context, request);
         variables.content_handler = content_handler_for_context(&context);
-        let context_logger = variables.error_logger_for(&context);
-        variables.set_variable_warning_context(&context, context_logger.clone());
+        let has_rewrite_script = !context.rewrite_actions.is_empty();
+        let context_logger = if has_rewrite_script {
+            let logger = variables.error_logger_for(&context);
+            variables.set_variable_warning_context(&context, logger.clone());
+            logger
+        } else {
+            variables.update_warning_context_for(&context);
+            None
+        };
         prepare_userid_variables(&context, variables);
         refresh_variables(&env, location, variables, &context);
         if !request_body_stream_enabled(request, &context)
@@ -140,7 +155,6 @@ pub(super) async fn prepare_request<'a>(
             return PrepareOutcome::Response(processed);
         }
 
-        let has_rewrite_script = !context.rewrite_actions.is_empty();
         let access_rules = has_rewrite_script.then(|| context.access_rules.clone());
         let outcome = if has_rewrite_script {
             run_script(

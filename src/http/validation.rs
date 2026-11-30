@@ -48,14 +48,45 @@ fn response_with_body(
     response.add_header_static("Content-Length", body_len.to_string());
     response.enable_ranges(false);
     if let Some(modified) = modified {
-        response.add_header_static("Last-Modified", httpdate::fmt_http_date(modified));
+        response.add_header_static("Last-Modified", cached_http_date(modified));
     }
     response
 }
 
-pub(crate) fn read_file_body(file: std::fs::File, length: u64) -> io::Result<Vec<u8>> {
-    let mut body = Vec::with_capacity(length as usize);
-    file.take(length).read_to_end(&mut body)?;
+fn cached_http_date(time: std::time::SystemTime) -> String {
+    use std::cell::RefCell;
+    use std::time::UNIX_EPOCH;
+
+    thread_local! {
+        static LAST_MODIFIED: RefCell<(u64, String)> = const { RefCell::new((u64::MAX, String::new())) };
+    }
+
+    let Ok(secs) = time.duration_since(UNIX_EPOCH).map(|d| d.as_secs()) else {
+        return httpdate::fmt_http_date(time);
+    };
+    LAST_MODIFIED.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.0 != secs {
+            guard.0 = secs;
+            guard.1 = httpdate::fmt_http_date(time);
+        }
+        guard.1.clone()
+    })
+}
+
+pub(crate) fn read_file_body(mut file: std::fs::File, length: u64) -> io::Result<Vec<u8>> {
+    let target = length as usize;
+    let mut body = vec![0_u8; target];
+    let mut filled = 0;
+    while filled < target {
+        match file.read(&mut body[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    body.truncate(filled);
     Ok(body)
 }
 

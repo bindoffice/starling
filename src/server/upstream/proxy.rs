@@ -229,7 +229,7 @@ pub(in crate::server) async fn proxy_request(
                             config,
                             connection,
                         } => {
-                            variables.upstream_keepalive.put_for(
+                            variables.upstream_keepalive().put_for(
                                 variables.upstream_keepalive_worker,
                                 &upstream,
                                 &config,
@@ -241,7 +241,7 @@ pub(in crate::server) async fn proxy_request(
                             config,
                             connection,
                         } => {
-                            variables.upstream_keepalive.put_http2_for(
+                            variables.upstream_keepalive().put_http2_for(
                                 variables.upstream_keepalive_worker,
                                 &upstream,
                                 &config,
@@ -384,5 +384,27 @@ fn append_upstream_time(output: &mut String, duration: std::time::Duration) {
     if !output.is_empty() {
         output.push_str(", ");
     }
-    let _ = write!(output, "{:.3}", duration.as_secs_f64());
+    // Round to nearest millisecond to match `{:.3}` on seconds without f64 formatting.
+    let total_ms = (duration.as_nanos().saturating_add(500_000)) / 1_000_000;
+    let secs = total_ms / 1000;
+    let ms = (total_ms % 1000) as u16;
+    let mut digits = [0_u8; 24];
+    let mut pos = digits.len();
+    let mut n = secs;
+    loop {
+        pos -= 1;
+        digits[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    output.push_str(std::str::from_utf8(&digits[pos..]).expect("ascii digits"));
+    output.push('.');
+    let frac = [
+        b'0' + (ms / 100) as u8,
+        b'0' + ((ms / 10) % 10) as u8,
+        b'0' + (ms % 10) as u8,
+    ];
+    output.push_str(std::str::from_utf8(&frac).expect("ascii digits"));
 }

@@ -220,10 +220,10 @@ pub(in crate::server) fn variable_value(
             .get("uid_reset")
             .cloned()
             .unwrap_or_default(),
-        "connections_active" => variables.stats.active().to_string(),
-        "connections_reading" => variables.stats.reading().to_string(),
-        "connections_writing" => variables.stats.writing().to_string(),
-        "connections_waiting" => variables.stats.waiting().to_string(),
+        "connections_active" => variables.stats().active().to_string(),
+        "connections_reading" => variables.stats().reading().to_string(),
+        "connections_writing" => variables.stats().writing().to_string(),
+        "connections_waiting" => variables.stats().waiting().to_string(),
         "document_root" | "realpath_root" => variables.document_root.display().to_string(),
         "request_filename" => variables.request_filename.display().to_string(),
         "proxy_host" => variables.proxy_host.clone(),
@@ -336,17 +336,24 @@ pub(in crate::server) fn variable_value(
             if let Some(value) = variables.custom.get(name) {
                 return value.clone();
             }
-            if let Some(map) = variables.maps.get(name) {
+            if let Some(map) = variables.maps.as_ref().and_then(|maps| maps.get(name)) {
                 return map_value(map, variables, stack);
             }
-            if let Some(geo) = variables.geos.get(name) {
+            if let Some(geo) = variables.geos.as_ref().and_then(|geos| geos.get(name)) {
                 return geo_value(geo, variables, stack);
             }
-            if let Some(split) = variables.split_clients.get(name) {
+            if let Some(split) = variables
+                .split_clients
+                .as_ref()
+                .and_then(|split_clients| split_clients.get(name))
+            {
                 return split_clients_value(split, variables, stack);
             }
             if variables.uninitialized_variable_warn
-                && let Some(logger) = &variables.rewrite_logger
+                && let Some(logger) = variables
+                    .rewrite_logger
+                    .as_deref()
+                    .or_else(|| variables.default_logger())
             {
                 logger.log(
                     LogLevel::Warn,

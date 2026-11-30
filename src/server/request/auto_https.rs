@@ -79,14 +79,14 @@ fn builtin_auto_https_outcome(
     server: &ServerConfig,
     request: &Request,
     response: Response,
-    state: &SharedState,
+    _state: &SharedState,
     http_error_loggers: &HttpErrorLoggers,
 ) -> DispatchOutcome {
     DispatchOutcome {
         response,
         response_prepared: false,
         response_chunked: false,
-        error_logger: http_logger_for_context(state, http_error_loggers, &server.context),
+        error_logger: http_logger_override_for_context(http_error_loggers, &server.context),
         keepalive_timeout: server.context.keepalive_timeout,
         keepalive_min_timeout: server.context.keepalive_min_timeout,
         keep_alive: request.keep_alive,

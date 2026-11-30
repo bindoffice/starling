@@ -109,10 +109,34 @@ pub(in crate::server) fn finalize_static_response(
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|duration| duration.as_secs())
             .unwrap_or(0);
-        let etag = format!("\"{:x}-{:x}\"", modified, metadata.len());
-        response.set_header_static("ETag", &etag);
+        let etag = format_etag(modified, metadata.len());
+        response.set_header_static("ETag", etag);
     }
     Some(response)
+}
+
+fn format_etag(modified: u64, length: u64) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    fn push_hex(out: &mut String, mut value: u64) {
+        let mut buf = [0_u8; 16];
+        let mut pos = buf.len();
+        loop {
+            pos -= 1;
+            buf[pos] = HEX[(value & 0xf) as usize];
+            value >>= 4;
+            if value == 0 {
+                break;
+            }
+        }
+        out.push_str(std::str::from_utf8(&buf[pos..]).expect("ascii hex"));
+    }
+    let mut out = String::with_capacity(24);
+    out.push('"');
+    push_hex(&mut out, modified);
+    out.push('-');
+    push_hex(&mut out, length);
+    out.push('"');
+    out
 }
 
 pub(in crate::server) fn map_request_path(

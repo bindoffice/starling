@@ -133,7 +133,7 @@ pub(in crate::server) async fn fastcgi_request(
                     None
                 };
                 if let (Some(keepalive), Some(connection)) = (keepalive.as_ref(), reusable) {
-                    variables.upstream_keepalive.put_for(
+                    variables.upstream_keepalive().put_for(
                         variables.upstream_keepalive_worker,
                         &keepalive.name,
                         &keepalive.config,
@@ -228,7 +228,7 @@ pub(in crate::server) async fn fastcgi_attempt(
     let (host, port) = target;
     let key = fastcgi_upstream_pool_key(host, port, context, variables);
     let mut connection = match keepalive {
-        Some(keepalive) => variables.upstream_keepalive.take_for(
+        Some(keepalive) => variables.upstream_keepalive().take_for(
             variables.upstream_keepalive_worker,
             &keepalive.name,
             &key,
@@ -363,7 +363,7 @@ async fn fastcgi_exchange_connection(
                         connection,
                         context.fastcgi_read_timeout,
                         variables.upstream_keepalive_worker,
-                        variables.upstream_keepalive.clone(),
+                        variables.upstream_keepalive().clone(),
                         keepalive.name.clone(),
                         keepalive.config.clone(),
                     );

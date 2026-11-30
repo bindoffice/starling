@@ -8,7 +8,7 @@ pub(super) fn spawn_http1_body<R>(
     head: &RequestHead,
     invalid_host: bool,
     body_timeout: Duration,
-    client_abort: ClientAbortState,
+    client_abort: &ClientAbortState,
 ) -> Option<Http1BodyTask<R>>
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -20,7 +20,7 @@ where
         .take()
         .expect("HTTP/1 reader available for request body");
     // Location selection supplies the real client_max_body_size.
-    Http1BodyTask::spawn(reader, head, body_timeout, 0, Some(client_abort))
+    Http1BodyTask::spawn(reader, head, body_timeout, 0, Some(client_abort.clone()))
 }
 
 pub(super) async fn close_http1_body<R>(task: &mut Option<Http1BodyTask<R>>)

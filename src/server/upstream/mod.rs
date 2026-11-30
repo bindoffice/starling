@@ -699,7 +699,7 @@ pub(super) fn proxy_failure_from_io(err: io::Error) -> ProxyFailure {
 
 pub(super) struct NextUpstreamState<'a> {
     config: &'a NextUpstreamConfig,
-    started: Instant,
+    started: Option<Instant>,
     attempts: usize,
 }
 
@@ -707,7 +707,7 @@ impl<'a> NextUpstreamState<'a> {
     pub(super) fn new(config: &'a NextUpstreamConfig) -> Self {
         Self {
             config,
-            started: Instant::now(),
+            started: (config.timeout != Duration::ZERO).then(Instant::now),
             attempts: 0,
         }
     }
@@ -749,7 +749,8 @@ impl<'a> NextUpstreamState<'a> {
     }
 
     fn within_timeout(&self) -> bool {
-        self.config.timeout == Duration::ZERO || self.started.elapsed() < self.config.timeout
+        self.started
+            .is_none_or(|started| started.elapsed() < self.config.timeout)
     }
 }
 

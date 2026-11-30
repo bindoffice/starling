@@ -27,7 +27,7 @@ where
             ciphers: &context.uwsgi_ssl_ciphers,
             alpn_protocols: &[],
         },
-        &variables.client_tls_cache,
+        variables.client_tls_cache(),
     )
     .await
     .map_err(proxy_failure_from_io)

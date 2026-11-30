@@ -41,7 +41,7 @@ where
             ciphers: &context.proxy_ssl_ciphers,
             alpn_protocols,
         },
-        &variables.client_tls_cache,
+        variables.client_tls_cache(),
     )
     .await
 }

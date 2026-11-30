@@ -56,7 +56,7 @@ async fn pool_keys_keep_the_generation_captured_when_the_request_started() {
         upstream_keepalive_generation: pool.generation(),
     }));
 
-    variables.upstream_keepalive = pool.clone();
+    variables.set_upstream_keepalive(pool.clone());
     variables.upstream_keepalive_generation = generation;
     let key = proxy_upstream_pool_key(
         context.proxy_pass.as_ref().unwrap(),

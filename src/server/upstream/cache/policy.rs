@@ -28,7 +28,7 @@ pub(in crate::server) fn prepare_proxy_cache(
     let ProxyCacheConfig::Zone(name) = &context.proxy_cache else {
         return None;
     };
-    let zone = variables.proxy_cache.zone(name)?;
+    let zone = variables.proxy_cache().zone(name)?;
     let mut key_variables = variables.clone();
     key_variables.proxy_host = cache_proxy_host(proxy, &key_variables);
     let key = eval_variables(&context.proxy_cache_key, &key_variables);

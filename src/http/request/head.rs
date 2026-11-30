@@ -101,6 +101,20 @@ pub(crate) async fn read_request_head_with_limits_and_buffers<R: AsyncBufReadExt
     limits: RequestHeadLimits,
     buffers: &mut RequestHeadParseBuffers,
 ) -> io::Result<Option<RequestHead>> {
+    // Fast path: most HTTP/1.1 requests arrive in one buffer with CRLF framing.
+    // Parse directly from the BufReader slice with one fill_buf + one consume.
+    let fast_parsed = {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(None);
+        }
+        try_parse_request_head_slice(available, limits)
+    };
+    if let Some((consumed, result)) = fast_parsed {
+        reader.consume(consumed);
+        return result.map(Some);
+    }
+
     let line = &mut buffers.line;
     let request_line = loop {
         if !read_line_limited_into(reader, limits.max_line_bytes, "request line too long", line)
@@ -116,6 +130,93 @@ pub(crate) async fn read_request_head_with_limits_and_buffers<R: AsyncBufReadExt
     };
     let request_line_length = line.len();
     let request_line = request_line.trim_end_matches(['\r', '\n']);
+    let (method, target, version) = parse_request_line(request_line)?;
+
+    let mut headers = Vec::with_capacity(8);
+    let mut invalid_headers = Vec::new();
+    let mut total = request_line_length;
+    loop {
+        if !read_line_limited_into(
+            reader,
+            limits.max_line_bytes,
+            "request header line too long",
+            line,
+        )
+        .await?
+        {
+            return Err(invalid_data("client closed connection prematurely"));
+        }
+        total += line.len();
+        if total > limits.max_total_bytes {
+            return Err(invalid_data("request headers too large"));
+        }
+        let current_line = request_line_text(line)?;
+        if current_line == "\r\n" || current_line == "\n" {
+            break;
+        }
+        let current_line = current_line.trim_end_matches(['\r', '\n']);
+        parse_request_header_line(current_line, &mut headers, &mut invalid_headers);
+    }
+
+    finalize_request_head(method, target, version, headers, invalid_headers, total).map(Some)
+}
+
+fn find_crlf_crlf(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let mut i = 0;
+    let end = bytes.len() - 3;
+    while i < end {
+        if bytes[i] == b'\r'
+            && bytes[i + 1] == b'\n'
+            && bytes[i + 2] == b'\r'
+            && bytes[i + 3] == b'\n'
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn try_parse_request_head_slice(
+    available: &[u8],
+    limits: RequestHeadLimits,
+) -> Option<(usize, io::Result<RequestHead>)> {
+    if available.is_empty() || matches!(available[0], b'\r' | b'\n') {
+        return None;
+    }
+    let end = find_crlf_crlf(available)?;
+    let head_len = end + 4;
+    if head_len > limits.max_total_bytes {
+        return None;
+    }
+    let text = std::str::from_utf8(&available[..end]).ok()?;
+    let mut lines = text.split("\r\n");
+    let first_line = lines.next()?;
+    if first_line.len() + 2 > limits.max_line_bytes || first_line.as_bytes().contains(&b'\n') {
+        return None;
+    }
+    let (method, target, version) = match parse_request_line(first_line) {
+        Ok(parts) => parts,
+        Err(err) => return Some((head_len, Err(err))),
+    };
+    let mut headers = Vec::with_capacity(8);
+    let mut invalid_headers = Vec::new();
+    for line in lines {
+        if line.len() + 2 > limits.max_line_bytes || line.as_bytes().contains(&b'\n') {
+            return None;
+        }
+        parse_request_header_line(line, &mut headers, &mut invalid_headers);
+    }
+    Some((
+        head_len,
+        finalize_request_head(method, target, version, headers, invalid_headers, head_len),
+    ))
+}
+
+fn parse_request_line(request_line: &str) -> io::Result<(String, String, String)> {
     let mut parts = request_line.split_whitespace();
     let method = parts
         .next()
@@ -145,55 +246,44 @@ pub(crate) async fn read_request_head_with_limits_and_buffers<R: AsyncBufReadExt
     {
         return Err(invalid_data("invalid request line"));
     }
-    let method = method.to_string();
-    let target = target.to_string();
-    let version = version.to_string();
+    Ok((method.to_string(), target.to_string(), version.to_string()))
+}
 
-    let mut headers = Vec::new();
-    let mut invalid_headers = Vec::new();
-    let mut total = request_line_length;
-    loop {
-        if !read_line_limited_into(
-            reader,
-            limits.max_line_bytes,
-            "request header line too long",
-            line,
-        )
-        .await?
-        {
-            return Err(invalid_data("client closed connection prematurely"));
-        }
-        total += line.len();
-        if total > limits.max_total_bytes {
-            return Err(invalid_data("request headers too large"));
-        }
-        let current_line = request_line_text(line)?;
-        if current_line == "\r\n" || current_line == "\n" {
-            break;
-        }
-        let current_line = current_line.trim_end_matches(['\r', '\n']);
-        if current_line.starts_with([' ', '\t']) {
-            invalid_headers.push(InvalidRequestHeader::Raw);
-            continue;
-        }
-        let Some((name, value)) = current_line.split_once(':') else {
-            invalid_headers.push(InvalidRequestHeader::Raw);
-            continue;
-        };
-        if name.is_empty() || !name.bytes().all(is_token_byte) {
-            invalid_headers.push(InvalidRequestHeader::Raw);
-            continue;
-        }
-        let index = headers.len();
-        headers.push(Header {
-            name: name.into(),
-            value: value.trim().to_string(),
-        });
-        if name.as_bytes().contains(&b'_') {
-            invalid_headers.push(InvalidRequestHeader::Underscore(index));
-        }
+fn parse_request_header_line(
+    current_line: &str,
+    headers: &mut Vec<Header>,
+    invalid_headers: &mut Vec<InvalidRequestHeader>,
+) {
+    if current_line.starts_with([' ', '\t']) {
+        invalid_headers.push(InvalidRequestHeader::Raw);
+        return;
     }
+    let Some((name, value)) = current_line.split_once(':') else {
+        invalid_headers.push(InvalidRequestHeader::Raw);
+        return;
+    };
+    if name.is_empty() || !name.bytes().all(is_token_byte) {
+        invalid_headers.push(InvalidRequestHeader::Raw);
+        return;
+    }
+    let index = headers.len();
+    headers.push(Header {
+        name: name.into(),
+        value: value.trim().to_string(),
+    });
+    if name.as_bytes().contains(&b'_') {
+        invalid_headers.push(InvalidRequestHeader::Underscore(index));
+    }
+}
 
+fn finalize_request_head(
+    method: String,
+    target: String,
+    version: String,
+    headers: Vec<Header>,
+    invalid_headers: Vec<InvalidRequestHeader>,
+    total: usize,
+) -> io::Result<RequestHead> {
     let mut content_length = None;
     let mut content_length_seen = false;
     let mut chunked = false;
@@ -275,7 +365,7 @@ pub(crate) async fn read_request_head_with_limits_and_buffers<R: AsyncBufReadExt
         return Err(invalid_data("duplicate Host header"));
     }
 
-    Ok(Some(RequestHead {
+    Ok(RequestHead {
         method,
         target,
         version,
@@ -287,7 +377,7 @@ pub(crate) async fn read_request_head_with_limits_and_buffers<R: AsyncBufReadExt
         chunked,
         expect_continue,
         invalid_host,
-    }))
+    })
 }
 
 fn required_unique_header(name: &str) -> Option<u16> {

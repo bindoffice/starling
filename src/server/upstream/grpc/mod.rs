@@ -91,7 +91,7 @@ pub(in crate::server) async fn grpc_request(
                             config,
                             connection,
                         } => {
-                            variables.upstream_keepalive.put_http2_for(
+                            variables.upstream_keepalive().put_http2_for(
                                 variables.upstream_keepalive_worker,
                                 &upstream,
                                 &config,
