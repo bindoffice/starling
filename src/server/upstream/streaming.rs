@@ -133,6 +133,7 @@ pub(super) fn return_stream_connection(
             requests,
             read_sleep: None,
             head_scratch: Vec::new(),
+            response_line_scratch: String::new(),
         });
     }
 }

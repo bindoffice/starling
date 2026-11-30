@@ -285,7 +285,7 @@ pub(super) async fn handle_h2_request(
         // Keep dispatch in an inner scope: it owns the request body stream, so
         // it must be dropped before waiting for the body task's cleanup.
         let dispatch = dispatch_http_request(
-            snapshot,
+            &snapshot,
             group,
             DispatchRequestContext {
                 request: &mut request,

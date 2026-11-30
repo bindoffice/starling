@@ -25,6 +25,7 @@ pub(in crate::server) fn start_post_action(
         });
     }
     let env = env.clone();
+    let _ = variables.request_id_value();
     let mut variables = variables.clone();
     tokio::spawn(async move {
         let _ = execute_post_actions(

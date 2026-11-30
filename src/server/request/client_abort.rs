@@ -11,6 +11,7 @@ pub(in crate::server) struct ClientAbortState {
 struct ClientAbortInner {
     preserve: AtomicBool,
     upstream_active: AtomicBool,
+    upstream_waiter_armed: AtomicBool,
     client_eof: AtomicBool,
     has_connection_limit: AtomicBool,
     upstream_active_notify: Notify,
@@ -31,6 +32,9 @@ impl ClientAbortState {
     pub(in crate::server) fn reset_for_request(&self) {
         self.inner.preserve.store(false, Ordering::Release);
         self.inner.upstream_active.store(false, Ordering::Release);
+        self.inner
+            .upstream_waiter_armed
+            .store(false, Ordering::Release);
         self.inner.client_eof.store(false, Ordering::Release);
         if self
             .inner
@@ -67,7 +71,9 @@ impl ClientAbortState {
 
     pub(in crate::server) fn mark_upstream_active(&self) {
         self.inner.upstream_active.store(true, Ordering::Release);
-        self.inner.upstream_active_notify.notify_one();
+        if self.inner.upstream_waiter_armed.load(Ordering::Acquire) {
+            self.inner.upstream_active_notify.notify_one();
+        }
     }
 
     pub(in crate::server) fn upstream_active(&self) -> bool {
@@ -75,6 +81,9 @@ impl ClientAbortState {
     }
 
     pub(in crate::server) async fn wait_for_upstream_active(&self) {
+        self.inner
+            .upstream_waiter_armed
+            .store(true, Ordering::Release);
         loop {
             let notified = self.inner.upstream_active_notify.notified();
             if self.upstream_active() {

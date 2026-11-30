@@ -109,6 +109,7 @@ async fn addition_fragment(
             && !header.name.eq_ignore_ascii_case("transfer-encoding")
             && !header.name.eq_ignore_ascii_case("expect")
     });
+    let _ = variables.request_id_value();
     let mut variables = variables.clone();
     variables.method = "GET".into();
     clear_request_body_variables(&mut variables);

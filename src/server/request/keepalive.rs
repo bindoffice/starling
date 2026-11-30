@@ -94,7 +94,7 @@ where
     }
     let fill = reader.fill_buf();
     let mut fill = std::pin::pin!(fill);
-    let mut armed = false;
+    let mut target_deadline: Option<tokio::time::Instant> = None;
     std::future::poll_fn(|cx| {
         if let std::task::Poll::Ready(result) = fill.as_mut().poll(cx) {
             return std::task::Poll::Ready(match result {
@@ -103,47 +103,52 @@ where
                 Err(err) => Err(err),
             });
         }
-        let sleep = match sleep_slot.as_mut() {
-            Some(sleep) => {
-                if !armed {
-                    sleep.as_mut().reset(tokio::time::Instant::now() + timeout);
-                    armed = true;
+        let target = *target_deadline.get_or_insert_with(|| tokio::time::Instant::now() + timeout);
+        loop {
+            let sleep = match sleep_slot.as_mut() {
+                Some(sleep) => {
+                    // Keep the existing timer-wheel entry untouched on active
+                    // keepalive connections unless the timeout shortened.
+                    if sleep.deadline() > target {
+                        sleep.as_mut().reset(target);
+                    }
+                    sleep
                 }
-                sleep
+                None => sleep_slot.insert(Box::pin(tokio::time::sleep_until(target))),
+            };
+            if std::future::Future::poll(sleep.as_mut(), cx).is_pending() {
+                return std::task::Poll::Pending;
             }
-            None => {
-                armed = true;
-                sleep_slot.insert(Box::pin(tokio::time::sleep(timeout)))
+            if tokio::time::Instant::now() >= target {
+                return std::task::Poll::Ready(Ok(KeepaliveWait::TimedOut));
             }
-        };
-        if std::future::Future::poll(sleep.as_mut(), cx).is_ready() {
-            return std::task::Poll::Ready(Ok(KeepaliveWait::TimedOut));
+            sleep.as_mut().reset(target);
         }
-        std::task::Poll::Pending
     })
     .await
 }
 
-pub(super) async fn wait_for_keepalive_phase_with_sleep<R>(
+pub(super) async fn wait_for_keepalive_phase_with_sleep<R, F>(
     reader: &mut R,
     timeout: Duration,
-    shutdown: &mut Option<watch::Receiver<ShutdownMode>>,
+    shutdown_wait: Option<Pin<&mut F>>,
     sleep_slot: &mut Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
 ) -> KeepalivePhase
 where
     R: AsyncBufRead + Unpin,
+    F: std::future::Future<Output = ShutdownMode>,
 {
-    let outcome = match shutdown.as_mut() {
+    let outcome = match shutdown_wait {
         None => KeepaliveWaitOrShutdown::Input(
             wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot).await,
         ),
-        Some(shutdown) => {
+        Some(shutdown_wait) => {
             tokio::select! {
                 biased;
                 result = wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot) => {
                     KeepaliveWaitOrShutdown::Input(result)
                 }
-                _ = wait_for_shutdown(shutdown) => KeepaliveWaitOrShutdown::Shutdown,
+                _ = shutdown_wait => KeepaliveWaitOrShutdown::Shutdown,
             }
         }
     };
@@ -223,5 +228,65 @@ mod tests {
         );
         assert_eq!(never_reusable.remaining_idle_timeout(), Duration::ZERO);
         assert!(!never_reusable.becomes_reusable());
+    }
+
+    #[tokio::test]
+    async fn coarse_keepalive_sleep_reuses_entry_and_respects_exact_and_shortened_timeouts() {
+        use tokio::io::AsyncWriteExt;
+
+        let (mut client, server) = tokio::io::duplex(64);
+        let mut reader = BufReader::new(server);
+        let mut sleep_slot: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+
+        // First request arrives quickly while waiting under a long timeout.
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            client
+        });
+        let phase = wait_for_keepalive_input_with_sleep(
+            &mut reader,
+            Duration::from_secs(60),
+            &mut sleep_slot,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(phase, KeepaliveWait::Data));
+        let first_deadline = sleep_slot.as_ref().expect("sleep allocated").deadline();
+        let mut client = writer.await.unwrap();
+        let available = reader.buffer().len();
+        reader.consume(available);
+
+        // Second wait with the same timeout reuses the existing deadline without mutating the wheel.
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            client.write_all(b"GET /2 HTTP/1.1\r\n\r\n").await.unwrap();
+            client
+        });
+        let phase = wait_for_keepalive_input_with_sleep(
+            &mut reader,
+            Duration::from_secs(60),
+            &mut sleep_slot,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(phase, KeepaliveWait::Data));
+        assert_eq!(
+            sleep_slot.as_ref().expect("sleep reused").deadline(),
+            first_deadline
+        );
+        let _client = writer.await.unwrap();
+        let available = reader.buffer().len();
+        reader.consume(available);
+
+        // A shortened timeout immediately pulls the deadline in and times out promptly.
+        let phase = wait_for_keepalive_input_with_sleep(
+            &mut reader,
+            Duration::from_millis(30),
+            &mut sleep_slot,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(phase, KeepaliveWait::TimedOut));
     }
 }

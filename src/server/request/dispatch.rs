@@ -9,7 +9,7 @@ pub(in crate::server) use types::{
 use variables::apply_connection_variables;
 
 pub(in crate::server) async fn dispatch_http_request(
-    snapshot: Arc<RuntimeSnapshot>,
+    snapshot: &RuntimeSnapshot,
     group: &ListenerGroup,
     context: DispatchRequestContext<'_>,
     state: &SharedState,
@@ -61,7 +61,13 @@ pub(in crate::server) async fn dispatch_http_request(
     if invalid_host {
         request.keep_alive = false;
     }
-    if server.context.ignore_invalid_headers && !server.context.underscores_in_headers {
+    if server.context.ignore_invalid_headers
+        && !server.context.underscores_in_headers
+        && request
+            .headers
+            .iter()
+            .any(|header| header.name.as_bytes().contains(&b'_'))
+    {
         Arc::make_mut(&mut request.headers)
             .retain(|header| !header.name.as_bytes().contains(&b'_'));
     }
@@ -205,7 +211,7 @@ pub(in crate::server) async fn dispatch_http_request(
     } else {
         ""
     };
-    let post_action_env = env.clone();
+    let post_action_env = server_has_post_action(server).then(|| env.clone());
     let mut connection_guard = None;
     let mut processed = if invalid_host {
         let outcome = configured_error_page(
@@ -339,15 +345,17 @@ pub(in crate::server) async fn dispatch_http_request(
     }
     if matches!(response.status, 444 | 499) {
         variables.status = response.status;
-        start_post_action(
-            http,
-            server,
-            request,
-            &post_action_env,
-            &variables,
-            &processed.context,
-            0,
-        );
+        if let Some(post_action_env) = &post_action_env {
+            start_post_action(
+                http,
+                server,
+                request,
+                post_action_env,
+                &variables,
+                &processed.context,
+                0,
+            );
+        }
         return None;
     }
     variables.status = response.status;
@@ -483,15 +491,17 @@ pub(in crate::server) async fn dispatch_http_request(
     if should_log_access && deferred_access_log.is_none() {
         log_access(http, &processed.context, &variables);
     }
-    start_post_action(
-        http,
-        server,
-        request,
-        &post_action_env,
-        &variables,
-        &processed.context,
-        0,
-    );
+    if let Some(post_action_env) = &post_action_env {
+        start_post_action(
+            http,
+            server,
+            request,
+            post_action_env,
+            &variables,
+            &processed.context,
+            0,
+        );
+    }
 
     let error_logger = http_logger_for_context(state, http_error_loggers, &processed.context);
     Some(DispatchAction::Response(DispatchOutcome {
@@ -516,4 +526,12 @@ pub(in crate::server) async fn dispatch_http_request(
         deferred_access_log,
         upgrade: None,
     }))
+}
+
+fn server_has_post_action(server: &ServerConfig) -> bool {
+    server.context.post_action.is_some() || server.locations.iter().any(location_has_post_action)
+}
+
+fn location_has_post_action(location: &LocationConfig) -> bool {
+    location.context.post_action.is_some() || location.nested.iter().any(location_has_post_action)
 }

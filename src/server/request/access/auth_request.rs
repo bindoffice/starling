@@ -33,6 +33,7 @@ pub(in crate::server) async fn auth_request_response(
         local_addr: request.local_addr.clone(),
         keep_alive: false,
     };
+    let _ = variables.request_id_value();
     let mut auth_variables = variables.clone();
     auth_variables.method = "GET".into();
     auth_variables.request_target = auth_request.target.clone();

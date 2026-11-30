@@ -54,7 +54,7 @@ pub(in crate::server) async fn process_request_with_connection_guard(
     depth: usize,
     connection_guard: &mut Option<ConnectionLimitGuard>,
 ) -> Processed {
-    Box::pin(process_request_inner(
+    process_request_inner(
         http,
         server,
         request,
@@ -64,7 +64,7 @@ pub(in crate::server) async fn process_request_with_connection_guard(
         true,
         MAX_URI_CHANGES + 1,
         connection_guard,
-    ))
+    )
     .await
 }
 
@@ -118,7 +118,7 @@ async fn process_request_inner(
     };
     let mut env = prepared.env;
     let mut context = prepared.context;
-    let location = resolve_location_with_variables(&server.locations, &env.uri, Some(variables));
+    let location = prepared.location;
 
     let tunnel_outcome = if variables.content_handler == Some(ContentHandlerKind::Tunnel) {
         if context.tunnel.pass.is_some() {

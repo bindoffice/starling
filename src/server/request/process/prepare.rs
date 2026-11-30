@@ -1,19 +1,20 @@
 use super::*;
 
-pub(super) struct PreparedRequest {
+pub(super) struct PreparedRequest<'a> {
     pub(super) env: RequestEnv,
     pub(super) context: Arc<EffectiveConfig>,
+    pub(super) location: Option<&'a LocationConfig>,
 }
 
-pub(super) enum PrepareOutcome {
-    Ready(PreparedRequest),
+pub(super) enum PrepareOutcome<'a> {
+    Ready(PreparedRequest<'a>),
     Response(Processed),
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn prepare_request(
+pub(super) async fn prepare_request<'a>(
     http: &HttpConfig,
-    server: &ServerConfig,
+    server: &'a ServerConfig,
     request: &mut Request,
     mut env: RequestEnv,
     variables: &mut Variables,
@@ -21,11 +22,17 @@ pub(super) async fn prepare_request(
     mut run_server_rewrite: bool,
     mut uri_changes: usize,
     connection_guard: &mut Option<ConnectionLimitGuard>,
-) -> PrepareOutcome {
+) -> PrepareOutcome<'a> {
     loop {
         env.add_uri_to_alias = false;
-        variables.uri = env.uri.clone();
-        variables.args = env.args.clone().unwrap_or_default();
+        if variables.uri != env.uri {
+            variables.uri.clone_from(&env.uri);
+        }
+        let env_args = env.args.as_deref().unwrap_or_default();
+        if variables.args != env_args {
+            variables.args.clear();
+            variables.args.push_str(env_args);
+        }
         let mut server_context = server.context.clone();
         let server_logger = variables.error_logger_for(&server_context);
         variables.set_variable_warning_context(&server_context, server_logger.clone());
@@ -117,7 +124,7 @@ pub(super) async fn prepare_request(
             }
             set_buffered_request_body_variable(request, variables);
         }
-        if let Some(processed) = Box::pin(pre_rewrite_response(
+        if let Some(processed) = pre_rewrite_response(
             http,
             server,
             request,
@@ -127,7 +134,7 @@ pub(super) async fn prepare_request(
             location,
             variables,
             connection_guard,
-        ))
+        )
         .await
         {
             return PrepareOutcome::Response(processed);
@@ -180,16 +187,25 @@ pub(super) async fn prepare_request(
             refresh_variables(&env, location, variables, &context);
         }
 
+        let mut resolved_location = location;
         if !env.bypass_try_files
             && let Some(try_files) = &context.try_files
         {
             match resolve_try_files(try_files, &context, location, &env, variables).await {
                 TryFilesResult::Found { uri, is_dir } => {
+                    let uri_changed = env.uri != uri;
                     env.uri = uri;
                     env.unparsed_uri = None;
                     env.bypass_try_files = true;
                     env.add_uri_to_alias =
                         !is_dir && matches!(context.alias_uri_prefix.as_deref(), Some(""));
+                    if uri_changed {
+                        resolved_location = resolve_location_with_variables(
+                            &server.locations,
+                            &env.uri,
+                            Some(variables),
+                        );
+                    }
                 }
                 TryFilesResult::FallbackStatus(status) => {
                     let outcome = configured_error_page(
@@ -238,7 +254,11 @@ pub(super) async fn prepare_request(
             }
         }
 
-        return PrepareOutcome::Ready(PreparedRequest { env, context });
+        return PrepareOutcome::Ready(PreparedRequest {
+            env,
+            context,
+            location: resolved_location,
+        });
     }
 }
 
@@ -372,7 +392,7 @@ fn set_location_captures(
     }
 }
 
-fn response_outcome(context: Arc<EffectiveConfig>, response: Response) -> PrepareOutcome {
+fn response_outcome<'a>(context: Arc<EffectiveConfig>, response: Response) -> PrepareOutcome<'a> {
     PrepareOutcome::Response(Processed {
         response,
         context,
@@ -418,7 +438,7 @@ fn location_context_redirects_to_slash(context: &EffectiveConfig) -> bool {
         || context.memcached_pass.is_some()
 }
 
-async fn rewrite_response_outcome(
+async fn rewrite_response_outcome<'a>(
     http: &HttpConfig,
     server: &ServerConfig,
     request: &Request,
@@ -426,7 +446,7 @@ async fn rewrite_response_outcome(
     context: Arc<EffectiveConfig>,
     variables: &mut Variables,
     depth: usize,
-) -> PrepareOutcome {
+) -> PrepareOutcome<'a> {
     let outcome =
         configured_error_page(http, server, request, response, &context, variables, depth).await;
     PrepareOutcome::Response(Processed {
@@ -437,6 +457,6 @@ async fn rewrite_response_outcome(
     })
 }
 
-fn error_outcome(context: Arc<EffectiveConfig>) -> PrepareOutcome {
+fn error_outcome<'a>(context: Arc<EffectiveConfig>) -> PrepareOutcome<'a> {
     response_outcome(context, error_response(500))
 }

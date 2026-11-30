@@ -131,7 +131,7 @@ async fn applies_rewrite_log_and_uninitialized_variable_warning_at_runtime() {
         let host = request.host_without_port().into_owned();
         let snapshot = state.config_snapshot();
         let action = dispatch_http_request(
-            snapshot,
+            &snapshot,
             &group,
             DispatchRequestContext {
                 request: &mut request,

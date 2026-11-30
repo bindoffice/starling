@@ -127,6 +127,7 @@ pub(super) struct UpstreamConnection {
     pub(super) requests: u64,
     pub(super) read_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
     pub(super) head_scratch: Vec<u8>,
+    pub(super) response_line_scratch: String,
 }
 
 impl UpstreamConnection {
@@ -140,6 +141,7 @@ impl UpstreamConnection {
             requests: 0,
             read_sleep: None,
             head_scratch: Vec::new(),
+            response_line_scratch: String::new(),
         }
     }
 
@@ -222,6 +224,7 @@ pub(super) struct UpstreamKeepalivePool {
 const UPSTREAM_KEEPALIVE_SHARDS: usize = 64;
 const MAX_TRACKED_WORKERS: usize = 64;
 const SMALL_BUCKET_LIMIT: usize = 8;
+const FRESH_HTTP1_SKIP_IDLE_PROBE: Duration = Duration::from_millis(50);
 
 static NEXT_KEEPALIVE_THREAD_SLOT: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
@@ -433,7 +436,21 @@ impl UpstreamKeepalivePool {
     where
         F: Fn(&UpstreamPoolKey) -> bool,
     {
-        match self.take_pooled_matching(worker, upstream, config, matches)? {
+        self.take_for_matching_with_probe(worker, upstream, config, false, matches)
+    }
+
+    pub(super) fn take_for_matching_with_probe<F>(
+        &self,
+        worker: usize,
+        upstream: &str,
+        config: &UpstreamKeepaliveConfig,
+        skip_fresh_probe: bool,
+        matches: F,
+    ) -> Option<UpstreamConnection>
+    where
+        F: Fn(&UpstreamPoolKey) -> bool,
+    {
+        match self.take_pooled_matching(worker, upstream, config, skip_fresh_probe, matches)? {
             PooledUpstreamConnection::Http1(connection) => Some(connection),
             PooledUpstreamConnection::Http2(_) => None,
         }
@@ -469,7 +486,7 @@ impl UpstreamKeepalivePool {
     where
         F: Fn(&UpstreamPoolKey) -> bool,
     {
-        match self.take_pooled_matching(worker, upstream, config, matches)? {
+        match self.take_pooled_matching(worker, upstream, config, false, matches)? {
             PooledUpstreamConnection::Http2(connection) => Some(connection),
             PooledUpstreamConnection::Http1(_) => None,
         }
@@ -480,6 +497,7 @@ impl UpstreamKeepalivePool {
         worker: usize,
         upstream: &str,
         config: &UpstreamKeepaliveConfig,
+        skip_fresh_probe: bool,
         matches: F,
     ) -> Option<PooledUpstreamConnection>
     where
@@ -499,7 +517,7 @@ impl UpstreamKeepalivePool {
             };
             let shard_index = upstream_keepalive_shard(upstream, worker, slot);
             loop {
-                let (candidate, retired) = {
+                let (candidate, fresh_http1, retired) = {
                     let mut pools = lock_upstream_shard(&self.shards[shard_index]);
                     let Some(entries) = pools.get_mut(worker, slot, upstream) else {
                         break;
@@ -510,11 +528,13 @@ impl UpstreamKeepalivePool {
                     let now = Instant::now();
                     let mut index = 0;
                     let mut found = None;
+                    let mut fresh_http1 = false;
                     let mut retired = None;
                     while index < entries.len() {
+                        let idle_for = now.saturating_duration_since(entries[index].idle_since());
                         let remove = {
                             let entry = &entries[index];
-                            now.saturating_duration_since(entry.idle_since()) >= config.timeout
+                            idle_for >= config.timeout
                                 || entry.requests() >= config.requests
                                 || entry.key().generation != generation
                         };
@@ -524,12 +544,15 @@ impl UpstreamKeepalivePool {
                             continue;
                         }
                         if matches(entries[index].key()) {
+                            fresh_http1 =
+                                matches!(entries[index], PooledUpstreamConnection::Http1(_))
+                                    && idle_for < FRESH_HTTP1_SKIP_IDLE_PROBE;
                             found = entries.remove(index);
                             break;
                         }
                         index += 1;
                     }
-                    (found, retired)
+                    (found, fresh_http1, retired)
                 };
                 // H2 connection drops abort their driver task; never do that while
                 // holding the shard lock.
@@ -537,7 +560,7 @@ impl UpstreamKeepalivePool {
                 let Some(mut connection) = candidate else {
                     break;
                 };
-                if !connection.idle_is_open() {
+                if !(skip_fresh_probe && fresh_http1) && !connection.idle_is_open() {
                     continue;
                 }
                 return Some(connection);

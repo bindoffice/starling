@@ -35,12 +35,23 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
     let mut response_head_scratch = Vec::with_capacity(512);
     let mut keepalive_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut header_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+    let mut abort_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+    let mut write_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+    let mut cached_snapshot: Option<Arc<RuntimeSnapshot>> = None;
+    let mut cached_default_close_config = ConnectionCloseConfig::default();
+    let mut cached_header_timeout = Duration::from_secs(60);
+    let mut cached_header_limits = RequestHeadLimits::default();
+    let mut cached_default_send_timeout = Duration::from_secs(60);
+    let mut cached_active_group_index: Option<usize> = None;
     let client_abort = ClientAbortState::with_socket(control.clone());
     let shutdown_enabled = shutdown.is_some();
+    let mut shutdown_wait_rx = shutdown.clone();
     let mut cached_shutdown = shutdown
         .as_mut()
         .map(|rx| *rx.borrow_and_update())
         .unwrap_or(ShutdownMode::Running);
+    let shutdown_wait = wait_for_optional_shutdown(&mut shutdown_wait_rx);
+    tokio::pin!(shutdown_wait);
     'connection: loop {
         if let Some(rx) = shutdown.as_mut()
             && rx.has_changed().unwrap_or(true)
@@ -64,7 +75,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 match wait_for_keepalive_phase_with_sleep(
                     reader.as_mut().expect("HTTP/1 reader available"),
                     policy.remaining_idle_timeout(),
-                    &mut shutdown,
+                    shutdown_enabled.then_some(shutdown_wait.as_mut()),
                     &mut keepalive_sleep,
                 )
                 .await
@@ -88,7 +99,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 match wait_for_keepalive_phase_with_sleep(
                     reader.as_mut().expect("HTTP/1 reader available"),
                     initial_timeout,
-                    &mut shutdown,
+                    shutdown_enabled.then_some(shutdown_wait.as_mut()),
                     &mut keepalive_sleep,
                 )
                 .await
@@ -104,7 +115,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                         match wait_for_keepalive_phase_with_sleep(
                             reader.as_mut().expect("HTTP/1 reader available"),
                             policy.remaining_idle_timeout(),
-                            &mut shutdown,
+                            shutdown_enabled.then_some(shutdown_wait.as_mut()),
                             &mut keepalive_sleep,
                         )
                         .await
@@ -134,25 +145,56 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 }
             }
         }
-        let snapshot = state.config_snapshot();
+        let refreshed_snapshot = {
+            let current = state.config.load();
+            if cached_snapshot
+                .as_ref()
+                .is_none_or(|cached| !Arc::ptr_eq(cached, &current))
+            {
+                Some(Arc::clone(&current))
+            } else {
+                None
+            }
+        };
+        if let Some(snapshot) = refreshed_snapshot {
+            cached_active_group_index = snapshot
+                .listener_groups
+                .iter()
+                .position(|candidate| candidate.address == group.address);
+            let active_group = cached_active_group_index
+                .and_then(|index| snapshot.listener_groups.get(index))
+                .unwrap_or(&group);
+            let default_context = connection_server_context(&snapshot.config, active_group);
+            cached_default_close_config = default_context
+                .map(|server| ConnectionCloseConfig::from(&server.context))
+                .unwrap_or_default();
+            cached_header_timeout = default_context
+                .map(|server| server.context.client_header_timeout)
+                .unwrap_or_else(|| Duration::from_secs(60));
+            cached_header_limits = default_context
+                .map(|server| {
+                    RequestHeadLimits::from_buffers(
+                        server.context.client_header_buffer_size,
+                        server.context.large_client_header_buffers.number,
+                        server.context.large_client_header_buffers.size,
+                    )
+                })
+                .unwrap_or_default();
+            cached_default_send_timeout = default_context
+                .map(|server| server.context.send_timeout)
+                .unwrap_or_else(|| Duration::from_secs(60));
+            cached_snapshot = Some(snapshot);
+        }
+        let snapshot = cached_snapshot
+            .as_ref()
+            .expect("cached runtime snapshot initialized");
         let config = &snapshot.config;
-        let active_group = current_listener_group(&snapshot.listener_groups, &group);
-        let default_context = connection_server_context(config, active_group);
-        close_config = default_context
-            .map(|server| ConnectionCloseConfig::from(&server.context))
-            .unwrap_or_default();
-        let header_timeout = default_context
-            .map(|server| server.context.client_header_timeout)
-            .unwrap_or_else(|| Duration::from_secs(60));
-        let header_limits = default_context
-            .map(|server| {
-                RequestHeadLimits::from_buffers(
-                    server.context.client_header_buffer_size,
-                    server.context.large_client_header_buffers.number,
-                    server.context.large_client_header_buffers.size,
-                )
-            })
-            .unwrap_or_default();
+        let active_group = cached_active_group_index
+            .and_then(|index| snapshot.listener_groups.get(index))
+            .unwrap_or(&group);
+        close_config = cached_default_close_config;
+        let header_timeout = cached_header_timeout;
+        let header_limits = cached_header_limits;
         connection_stats.set_reading();
         let head = {
             let mut timed_reader = TimedReader::with_sleep(
@@ -165,10 +207,14 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 header_limits,
                 &mut head_parse_buffers,
             );
-            let result = tokio::select! {
-                biased;
-                head = head => Some(head),
-                _ = wait_for_optional_shutdown(&mut shutdown), if shutdown_enabled => None,
+            let result = if shutdown_enabled {
+                tokio::select! {
+                    biased;
+                    head = head => Some(head),
+                    _ = shutdown_wait.as_mut() => None,
+                }
+            } else {
+                Some(head.await)
             };
             header_sleep = timed_reader.into_sleep();
             match result {
@@ -192,14 +238,11 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 } else {
                     400
                 };
-                let send_timeout = default_context
-                    .map(|server| server.context.send_timeout)
-                    .unwrap_or_else(|| Duration::from_secs(60));
                 log_and_reject_request(
                     &state.logger,
                     &mut write_half,
                     status,
-                    send_timeout,
+                    cached_default_send_timeout,
                     "GET",
                     "HTTP/1.1",
                     ServerTokens::On,
@@ -326,7 +369,15 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 &state,
             );
             tokio::pin!(dispatch);
-            match wait_for_dispatch(dispatch.as_mut(), control.as_ref(), &client_abort).await {
+            match wait_for_dispatch(
+                dispatch.as_mut(),
+                control.as_ref(),
+                &client_abort,
+                body_task.is_some(),
+                &mut abort_sleep,
+            )
+            .await
+            {
                 DispatchWait::Completed {
                     output,
                     client_closed,
@@ -488,6 +539,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             &request,
             control.as_ref(),
             &mut response_head_scratch,
+            &mut write_sleep,
         )
         .await
         {

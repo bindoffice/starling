@@ -12,11 +12,12 @@ pub(super) async fn write_dispatch_response<W>(
     request: &Request,
     control: Option<&ClientSocketControl>,
     scratch: &mut Vec<u8>,
+    write_sleep: &mut Option<Pin<Box<tokio::time::Sleep>>>,
 ) -> DispatchWrite
 where
     W: AsyncWrite + Unpin,
 {
-    let mut writer = TimedWriter::new(write_half, outcome.send_timeout);
+    let mut writer = TimedWriter::with_sleep(write_half, outcome.send_timeout, write_sleep.take());
     let options = ResponseWriteOptions {
         request_method: &request.method,
         request_version: &request.version,
@@ -37,47 +38,50 @@ where
         && !request.method.eq_ignore_ascii_case("HEAD")
         && control.is_some_and(ClientSocketControl::supports_sendfile)
         && matches!(outcome.response.body, ResponseBody::File { .. });
-    let write = async {
-        if !sendfile {
-            return write_prepared_response_with_scratch(
+    let result = {
+        let write = async {
+            if !sendfile {
+                return write_prepared_response_with_scratch(
+                    &mut writer,
+                    &mut outcome.response,
+                    options,
+                    chunked,
+                    scratch,
+                )
+                .await;
+            }
+            let ResponseBody::File {
+                file,
+                offset,
+                length,
+            } = std::mem::replace(&mut outcome.response.body, ResponseBody::Empty)
+            else {
+                unreachable!("sendfile response body was checked above");
+            };
+            write_prepared_response_head(
                 &mut writer,
-                &mut outcome.response,
-                options,
-                chunked,
+                &outcome.response,
+                options.request_version,
                 scratch,
             )
-            .await;
-        }
-        let ResponseBody::File {
-            file,
-            offset,
-            length,
-        } = std::mem::replace(&mut outcome.response.body, ResponseBody::Empty)
-        else {
-            unreachable!("sendfile response body was checked above");
+            .await?;
+            control
+                .expect("sendfile requires client socket control")
+                .sendfile(&file, offset, length, outcome.send_timeout)
+                .await
         };
-        write_prepared_response_head(
-            &mut writer,
-            &outcome.response,
-            options.request_version,
-            scratch,
-        )
-        .await?;
-        control
-            .expect("sendfile requires client socket control")
-            .sendfile(&file, offset, length, outcome.send_timeout)
-            .await
-    };
-    tokio::pin!(write);
-    let result = if let Some(control) = control {
-        tokio::select! {
-            biased;
-            result = &mut write => Some(result),
-            _ = wait_for_client_reset(control) => None,
+        tokio::pin!(write);
+        if let Some(control) = control {
+            tokio::select! {
+                biased;
+                result = &mut write => Some(result),
+                _ = wait_for_client_reset(control) => None,
+            }
+        } else {
+            Some(write.await)
         }
-    } else {
-        Some(write.await)
     };
+    *write_sleep = writer.into_sleep();
     match result {
         None => DispatchWrite::ClientClosed,
         Some(Ok(())) => DispatchWrite::Written,

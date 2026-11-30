@@ -74,6 +74,7 @@ pub(in crate::server) async fn timeout_io<T>(
 pub(in crate::server) struct TimeoutState {
     pub(in crate::server) timeout: Duration,
     pub(in crate::server) sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    pub(in crate::server) target_deadline: Option<tokio::time::Instant>,
     pub(in crate::server) needs_reset: bool,
     pub(in crate::server) expired: bool,
 }
@@ -83,6 +84,7 @@ impl TimeoutState {
         Self {
             timeout,
             sleep: None,
+            target_deadline: None,
             needs_reset: false,
             expired: false,
         }
@@ -94,6 +96,7 @@ impl TimeoutState {
     ) -> Self {
         Self {
             timeout,
+            target_deadline: None,
             needs_reset: sleep.is_some(),
             sleep,
             expired: false,
@@ -101,35 +104,46 @@ impl TimeoutState {
     }
 
     pub(in crate::server) fn reset(&mut self) {
-        if self.sleep.is_some() {
-            self.needs_reset = true;
-        }
+        self.needs_reset = true;
     }
 
     pub(in crate::server) fn poll_expired(&mut self, cx: &mut Context<'_>) -> bool {
         if self.timeout == Duration::ZERO {
             return false;
         }
-        let sleep = match self.sleep.as_mut() {
-            Some(sleep) => {
-                if self.needs_reset {
-                    sleep
-                        .as_mut()
-                        .reset(tokio::time::Instant::now() + self.timeout);
-                    self.needs_reset = false;
-                }
-                sleep
-            }
-            None => {
+        let target = match self.target_deadline {
+            Some(target) if !self.needs_reset => target,
+            _ => {
+                let target = tokio::time::Instant::now() + self.timeout;
+                self.target_deadline = Some(target);
                 self.needs_reset = false;
-                self.sleep
-                    .insert(Box::pin(tokio::time::sleep(self.timeout)))
+                target
             }
         };
-        if std::future::Future::poll(sleep.as_mut(), cx).is_ready() {
-            self.expired = true;
+        loop {
+            let sleep = match self.sleep.as_mut() {
+                Some(sleep) => {
+                    // Only mutate the timer wheel immediately when the reused
+                    // sleep would fire later than `target`; otherwise keep the
+                    // existing entry untouched and extend only if it fires early.
+                    if sleep.deadline() > target {
+                        sleep.as_mut().reset(target);
+                    }
+                    sleep
+                }
+                None => self
+                    .sleep
+                    .insert(Box::pin(tokio::time::sleep_until(target))),
+            };
+            if std::future::Future::poll(sleep.as_mut(), cx).is_pending() {
+                return false;
+            }
+            if tokio::time::Instant::now() >= target {
+                self.expired = true;
+                return true;
+            }
+            sleep.as_mut().reset(target);
         }
-        self.expired
     }
 }
 
@@ -245,6 +259,21 @@ impl<'a, W> TimedWriter<'a, W> {
             inner,
             timeout: TimeoutState::new(timeout),
         }
+    }
+
+    pub(in crate::server) fn with_sleep(
+        inner: &'a mut W,
+        timeout: Duration,
+        sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    ) -> Self {
+        Self {
+            inner,
+            timeout: TimeoutState::with_sleep(timeout, sleep),
+        }
+    }
+
+    pub(in crate::server) fn into_sleep(self) -> Option<Pin<Box<tokio::time::Sleep>>> {
+        self.timeout.sleep
     }
 }
 
@@ -432,13 +461,34 @@ pub(in crate::server) fn refresh_variables(
     variables: &mut Variables,
     context: &EffectiveConfig,
 ) {
-    variables.uri = env.uri.clone();
-    let (fastcgi_script_name, fastcgi_path_info) = fastcgi_names(&env.uri, context);
-    variables.fastcgi_script_name = fastcgi_script_name;
-    variables.fastcgi_path_info = fastcgi_path_info;
-    variables.uwsgi_script_name = env.uri.clone();
-    variables.scgi_script_name = env.uri.clone();
-    variables.args = env.args.clone().unwrap_or_default();
+    if variables.uri != env.uri {
+        variables.uri.clone_from(&env.uri);
+    }
+    if context.fastcgi_split_path_info.is_some()
+        || (env.uri.ends_with('/') && !context.fastcgi_index.is_empty())
+    {
+        let (fastcgi_script_name, fastcgi_path_info) = fastcgi_names(&env.uri, context);
+        variables.fastcgi_script_name = fastcgi_script_name;
+        variables.fastcgi_path_info = fastcgi_path_info;
+    } else {
+        if !variables.fastcgi_script_name.is_empty() {
+            variables.fastcgi_script_name.clear();
+        }
+        if !variables.fastcgi_path_info.is_empty() {
+            variables.fastcgi_path_info.clear();
+        }
+    }
+    if !variables.uwsgi_script_name.is_empty() {
+        variables.uwsgi_script_name.clear();
+    }
+    if !variables.scgi_script_name.is_empty() {
+        variables.scgi_script_name.clear();
+    }
+    let env_args = env.args.as_deref().unwrap_or_default();
+    if variables.args != env_args {
+        variables.args.clear();
+        variables.args.push_str(env_args);
+    }
     variables.document_root = document_root_path(context, variables);
     variables.request_filename =
         map_request_path(context, location, &env.uri, env.add_uri_to_alias, variables);

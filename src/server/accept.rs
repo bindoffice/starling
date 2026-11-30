@@ -6,76 +6,95 @@ pub(in crate::server) async fn accept_loop(
     state: SharedState,
     mut shutdown: watch::Receiver<ShutdownMode>,
 ) {
+    const CONNECTION_SHUTDOWN_SHARDS: usize = 16;
+    let initial_shutdown = *shutdown.borrow_and_update();
+    let connection_shutdowns: Vec<watch::Sender<ShutdownMode>> = (0..CONNECTION_SHUTDOWN_SHARDS)
+        .map(|_| watch::channel(initial_shutdown).0)
+        .collect();
+    let mut next_shutdown_shard = 0_usize;
     let mut connections = JoinSet::new();
-    let shutdown_mode = loop {
-        tokio::select! {
-            changed = shutdown.changed() => {
-                let mode = if changed.is_err() {
-                    ShutdownMode::Fast
-                } else {
-                    *shutdown.borrow_and_update()
-                };
-                if mode.requested() {
-                    break mode;
-                }
-            }
-            joined = connections.join_next(), if !connections.is_empty() => {
-                log_connection_task_result(&state, joined);
-            }
-            accepted = listener.accept() => {
-                match accepted {
-                    Ok((stream, transport_remote)) => {
-                        let (stream, control) = match ClientSocketControl::attach_tcp(stream) {
-                            Ok(stream) => stream,
-                            Err(err) => {
-                                state.logger.log(
-                                    LogLevel::Error,
-                                    format!("accept() socket setup failed: {err}"),
-                                );
-                                continue;
-                            }
-                        };
-                        let state = state.clone();
-                        let group = group.clone();
-                        let shutdown = shutdown.clone();
-                        connections.spawn(async move {
-                            let local = stream
-                                .local_addr()
-                                .map(ListenAddress::Inet)
-                                .unwrap_or_else(|_| group.address.clone());
-                            let connection = ConnectionAddresses::direct(
-                                ListenAddress::Inet(transport_remote),
-                                local,
-                            );
-                            let reset_target = control
-                                .as_ref()
-                                .map(|control| TimeoutReset::from_control(control.clone()));
-                            handle_http_connection_with_shutdown(
-                                stream,
-                                connection,
-                                group,
-                                state,
-                                reset_target,
-                                control,
-                                Some(shutdown),
-                            )
-                            .await;
-                        });
-                        // Keep accept from starving already accepted connections when
-                        // the listener remains continuously readable.
-                        tokio::task::yield_now().await;
+    let shutdown_mode = if initial_shutdown.requested() {
+        initial_shutdown
+    } else {
+        loop {
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    let mode = if changed.is_err() {
+                        ShutdownMode::Fast
+                    } else {
+                        *shutdown.borrow_and_update()
+                    };
+                    for tx in &connection_shutdowns {
+                        let _ = tx.send(mode);
                     }
-                    Err(err) => {
-                        state.logger.log(LogLevel::Error, format!("accept() failed: {err}"));
-                        if err.kind() == io::ErrorKind::InvalidInput {
-                            break ShutdownMode::Fast;
+                    if mode.requested() {
+                        break mode;
+                    }
+                }
+                joined = connections.join_next(), if !connections.is_empty() => {
+                    log_connection_task_result(&state, joined);
+                }
+                accepted = listener.accept() => {
+                    match accepted {
+                        Ok((stream, transport_remote)) => {
+                            let (stream, control) = match ClientSocketControl::attach_tcp(stream) {
+                                Ok(stream) => stream,
+                                Err(err) => {
+                                    state.logger.log(
+                                        LogLevel::Error,
+                                        format!("accept() socket setup failed: {err}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let state = state.clone();
+                            let group = group.clone();
+                            let conn_shutdown = connection_shutdowns
+                                [next_shutdown_shard % CONNECTION_SHUTDOWN_SHARDS]
+                                .subscribe();
+                            next_shutdown_shard = next_shutdown_shard.wrapping_add(1);
+                            connections.spawn(async move {
+                                let local = stream
+                                    .local_addr()
+                                    .map(ListenAddress::Inet)
+                                    .unwrap_or_else(|_| group.address.clone());
+                                let connection = ConnectionAddresses::direct(
+                                    ListenAddress::Inet(transport_remote),
+                                    local,
+                                );
+                                let reset_target = control
+                                    .as_ref()
+                                    .map(|control| TimeoutReset::from_control(control.clone()));
+                                handle_http_connection_with_shutdown(
+                                    stream,
+                                    connection,
+                                    group,
+                                    state,
+                                    reset_target,
+                                    control,
+                                    Some(conn_shutdown),
+                                )
+                                .await;
+                            });
+                            // Keep accept from starving already accepted connections when
+                            // the listener remains continuously readable.
+                            tokio::task::yield_now().await;
                         }
-                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Err(err) => {
+                            state.logger.log(LogLevel::Error, format!("accept() failed: {err}"));
+                            if err.kind() == io::ErrorKind::InvalidInput {
+                                break ShutdownMode::Fast;
+                            }
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
                     }
                 }
             }
         }
     };
+    for tx in &connection_shutdowns {
+        let _ = tx.send(shutdown_mode);
+    }
     finish_connection_tasks(connections, shutdown_mode, shutdown).await;
 }
 

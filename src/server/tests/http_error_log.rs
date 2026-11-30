@@ -49,7 +49,7 @@ async fn selects_the_inherited_or_overridden_http_error_logger() {
         let host = request.host_without_port().into_owned();
         let snapshot = state.config_snapshot();
         let action = dispatch_http_request(
-            snapshot,
+            &snapshot,
             &group,
             DispatchRequestContext {
                 request: &mut request,

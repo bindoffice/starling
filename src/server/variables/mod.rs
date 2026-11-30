@@ -33,7 +33,7 @@ pub(super) struct Variables {
     pub(super) served_requests: Option<u64>,
     pub(super) connection_started: Option<Instant>,
     pub(super) hostname: Arc<str>,
-    pub(super) request_id: Arc<OnceLock<String>>,
+    pub(super) request_id: OnceLock<Arc<str>>,
     pub(super) realip_remote_addr: Option<Arc<str>>,
     pub(super) realip_remote_port: Option<Arc<str>>,
     pub(super) uri: String,
@@ -270,7 +270,7 @@ impl Variables {
             served_requests: None,
             connection_started: None,
             hostname: hostname(),
-            request_id: Arc::new(OnceLock::new()),
+            request_id: OnceLock::new(),
             realip_remote_addr: (!dispatch).then(|| Arc::from(remote.variable_address())),
             realip_remote_port: (!dispatch).then(|| Arc::from(remote.variable_port())),
             uri: if path_variables {
@@ -344,14 +344,16 @@ impl Variables {
             modern_browser: String::new(),
             ancient_browser: String::new(),
             cold: VariablesCold {
-                map_cache: Arc::new(
-                    server
-                        .context
-                        .maps
-                        .keys()
-                        .map(|name| (name.clone(), Arc::new(OnceLock::new())))
-                        .collect(),
-                ),
+                map_cache: (!server.context.maps.is_empty()).then(|| {
+                    Arc::new(
+                        server
+                            .context
+                            .maps
+                            .keys()
+                            .map(|name| (name.clone(), Arc::new(OnceLock::new())))
+                            .collect(),
+                    )
+                }),
                 ..VariablesCold::default()
             },
         }
@@ -391,7 +393,9 @@ impl Variables {
     }
 
     pub(super) fn request_id_value(&self) -> &str {
-        self.request_id.get_or_init(next_request_id)
+        self.request_id
+            .get_or_init(|| Arc::from(next_request_id()))
+            .as_ref()
     }
 
     pub(super) fn pipe_value(&self) -> &'static str {

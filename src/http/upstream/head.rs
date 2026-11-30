@@ -22,12 +22,20 @@ pub async fn read_upstream_response_head<R: AsyncBufReadExt + AsyncReadExt + Unp
     reader: &mut R,
     max_header_bytes: usize,
 ) -> io::Result<UpstreamResponseHead> {
+    let mut line = String::new();
+    read_upstream_response_head_with_scratch(reader, max_header_bytes, &mut line).await
+}
+
+pub async fn read_upstream_response_head_with_scratch<R: AsyncBufReadExt + AsyncReadExt + Unpin>(
+    reader: &mut R,
+    max_header_bytes: usize,
+    line: &mut String,
+) -> io::Result<UpstreamResponseHead> {
     let started = Instant::now();
     let mut early_hints = Vec::new();
-    let mut line = String::new();
     loop {
         line.clear();
-        if reader.read_line(&mut line).await? == 0 {
+        if reader.read_line(line).await? == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "upstream closed connection without a response",
@@ -50,7 +58,7 @@ pub async fn read_upstream_response_head<R: AsyncBufReadExt + AsyncReadExt + Unp
         let mut headers = Vec::with_capacity(12);
         loop {
             line.clear();
-            if reader.read_line(&mut line).await? == 0 {
+            if reader.read_line(line).await? == 0 {
                 return Err(invalid_data("upstream closed response headers"));
             }
             header_bytes = header_bytes.saturating_add(line.len());
@@ -60,8 +68,8 @@ pub async fn read_upstream_response_head<R: AsyncBufReadExt + AsyncReadExt + Unp
             if line == "\r\n" || line == "\n" {
                 break;
             }
-            let line = line.trim_end_matches(['\r', '\n']);
-            let Some((name, value)) = line.split_once(':') else {
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            let Some((name, value)) = trimmed.split_once(':') else {
                 return Err(invalid_data("invalid upstream header"));
             };
             headers.push(Header {

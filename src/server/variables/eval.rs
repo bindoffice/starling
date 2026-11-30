@@ -78,10 +78,28 @@ pub(in crate::server) fn variable_value(
 ) -> String {
     match name {
         "uri" | "document_uri" => variables.uri.clone(),
-        "fastcgi_script_name" => variables.fastcgi_script_name.clone(),
+        "fastcgi_script_name" => {
+            if variables.fastcgi_script_name.is_empty() {
+                variables.uri.clone()
+            } else {
+                variables.fastcgi_script_name.clone()
+            }
+        }
         "fastcgi_path_info" => variables.fastcgi_path_info.clone(),
-        "uwsgi_script_name" => variables.uwsgi_script_name.clone(),
-        "scgi_script_name" => variables.scgi_script_name.clone(),
+        "uwsgi_script_name" => {
+            if variables.uwsgi_script_name.is_empty() {
+                variables.uri.clone()
+            } else {
+                variables.uwsgi_script_name.clone()
+            }
+        }
+        "scgi_script_name" => {
+            if variables.scgi_script_name.is_empty() {
+                variables.uri.clone()
+            } else {
+                variables.scgi_script_name.clone()
+            }
+        }
         "request_uri" => variables.request_target.clone(),
         "args" | "query_string" => variables.args.clone(),
         "is_args" => {

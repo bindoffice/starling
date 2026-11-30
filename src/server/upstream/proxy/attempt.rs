@@ -79,24 +79,30 @@ pub(super) async fn proxy_attempt(
         };
         (response, reusable, None, None, connect, header_time)
     } else {
+        let skip_fresh_probe = outgoing.body_stream.is_none()
+            && !matches!(outgoing.method.as_str(), "POST" | "LOCK" | "PATCH");
         let pool_key = keepalive
             .map(|_| proxy_upstream_pool_key_ref(proxy, host, port, version, context, variables));
         let mut connection = match (keepalive, pool_key.as_ref()) {
-            (Some(keepalive), Some(key)) => variables.upstream_keepalive.take_for_matching(
-                variables.upstream_keepalive_worker,
-                &keepalive.name,
-                &keepalive.config,
-                |entry| key.matches(entry),
-            ),
+            (Some(keepalive), Some(key)) => {
+                variables.upstream_keepalive.take_for_matching_with_probe(
+                    variables.upstream_keepalive_worker,
+                    &keepalive.name,
+                    &keepalive.config,
+                    skip_fresh_probe,
+                    |entry| key.matches(entry),
+                )
+            }
             _ => None,
         };
+        let from_pool = connection.is_some();
         if connection.is_none() {
             let key = proxy_upstream_pool_key(proxy, host, port, version, context, variables);
             connection =
                 Some(open_proxy_upstream(proxy, host, port, context, variables, key).await?);
         }
-        let connect = attempt_started.elapsed();
-        let exchange = timed_connection_proxy_exchange(
+        let mut connect = attempt_started.elapsed();
+        let exchange = match timed_connection_proxy_exchange(
             connection.expect("connection"),
             &outgoing,
             version,
@@ -105,7 +111,29 @@ pub(super) async fn proxy_attempt(
             streaming_allowed,
             keepalive.is_some(),
         )
-        .await?;
+        .await
+        {
+            Ok(exchange) => exchange,
+            Err(ProxyFailure::Failure) if from_pool && skip_fresh_probe => {
+                // If an idle pooled connection closed within the fresh skip-probe
+                // window, transparently reconnect once for safe idempotent requests.
+                let reconnect_started = Instant::now();
+                let key = proxy_upstream_pool_key(proxy, host, port, version, context, variables);
+                let fresh = open_proxy_upstream(proxy, host, port, context, variables, key).await?;
+                connect = reconnect_started.elapsed();
+                timed_connection_proxy_exchange(
+                    fresh,
+                    &outgoing,
+                    version,
+                    context,
+                    limit_rate,
+                    streaming_allowed,
+                    keepalive.is_some(),
+                )
+                .await?
+            }
+            Err(error) => return Err(error),
+        };
         let response = exchange.response;
         let reusable_connection = exchange.reusable;
         let deferred_connection = exchange.deferred;

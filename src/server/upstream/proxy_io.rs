@@ -129,8 +129,12 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
         let sleep = connection.read_sleep.take();
         let mut reader =
             TimedReader::with_sleep(&mut connection.reader, context.proxy_read_timeout, sleep);
-        let result =
-            read_upstream_response_head(&mut reader, context.proxy_buffering.buffer_size).await;
+        let result = read_upstream_response_head_with_scratch(
+            &mut reader,
+            context.proxy_buffering.buffer_size,
+            &mut connection.response_line_scratch,
+        )
+        .await;
         connection.read_sleep = reader.into_sleep();
         result
     };

@@ -9,7 +9,11 @@ pub(in crate::server) fn map_value(
         return String::new();
     }
     if !map.volatile
-        && let Some(cache) = variables.cold().map_cache.get(&map.name)
+        && let Some(cache) = variables
+            .cold()
+            .map_cache
+            .as_ref()
+            .and_then(|caches| caches.get(&map.name))
     {
         return cache
             .get_or_init(|| map_value_uncached(map, variables, stack))

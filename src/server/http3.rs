@@ -369,7 +369,7 @@ async fn handle_http3_request(
     }
 
     let action = dispatch_http_request(
-        snapshot,
+        &snapshot,
         group,
         DispatchRequestContext {
             request: &mut request,

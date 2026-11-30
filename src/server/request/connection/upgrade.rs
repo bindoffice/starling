@@ -98,7 +98,17 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut scratch = Vec::with_capacity(512);
-    match write_dispatch_response(write_half, outcome, request, control, &mut scratch).await {
+    let mut write_sleep = None;
+    match write_dispatch_response(
+        write_half,
+        outcome,
+        request,
+        control,
+        &mut scratch,
+        &mut write_sleep,
+    )
+    .await
+    {
         DispatchWrite::ClientClosed => return UpgradeOutcome::ClientClosed,
         DispatchWrite::Failed(error) => {
             return UpgradeOutcome::Finished {

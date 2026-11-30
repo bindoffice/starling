@@ -44,6 +44,7 @@ pub(in crate::server) fn start_mirror_requests(
                     && !header.name.eq_ignore_ascii_case("expect")
             });
         }
+        let _ = variables.request_id_value();
         let mut variables = variables.clone();
         if !context.mirror_request_body {
             clear_request_body_variables(&mut variables);

@@ -95,6 +95,7 @@ async fn process_target(target: String, runtime: &mut Runtime<'_>) -> Result<Inc
             && !header.name.eq_ignore_ascii_case("transfer-encoding")
             && !header.name.eq_ignore_ascii_case("expect")
     });
+    let _ = runtime.variables.request_id_value();
     let mut subvariables = runtime.variables.clone();
     subvariables.method = "GET".into();
     subvariables.request_target = subrequest.target.clone();
