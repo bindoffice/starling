@@ -12,7 +12,7 @@ use crate::{SERVER_SOFTWARE, STARLING_VERSION};
 
 const CONFIGURE_ARGUMENTS: &str = "--with-http_starling_module --with-http_ssl_module --with-http_v2_module \
      --with-mail --with-mail_ssl_module --with-stream --with-stream_ssl_module";
-const WORKER_THREADS_PER_RUNTIME: usize = 4;
+const WORKER_THREADS_PER_RUNTIME: usize = 1;
 
 // Match the usual Linux/Nginx worker stack. Nested internal redirects,
 // auth_request subrequests, and error-page handling can exceed 4 MiB.
@@ -532,9 +532,9 @@ mod tests {
     #[test]
     fn partitions_worker_threads_into_bounded_runtimes() {
         assert_eq!(worker_runtime_layout(1), vec![1]);
-        assert_eq!(worker_runtime_layout(2), vec![2]);
-        assert_eq!(worker_runtime_layout(3), vec![3]);
-        assert_eq!(worker_runtime_layout(16), vec![4; 4]);
+        assert_eq!(worker_runtime_layout(2), vec![1, 1]);
+        assert_eq!(worker_runtime_layout(3), vec![1, 1, 1]);
+        assert_eq!(worker_runtime_layout(16), vec![1; 16]);
     }
 
     #[test]

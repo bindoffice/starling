@@ -36,6 +36,7 @@ pub(in crate::server) async fn stream_accept_loop(
     route: StreamRoute,
     state: SharedState,
     mut shutdown: watch::Receiver<ShutdownMode>,
+    mut balancer: Option<AcceptBalancer>,
 ) {
     let mut connections = JoinSet::new();
     let shutdown_mode = loop {
@@ -57,27 +58,54 @@ pub(in crate::server) async fn stream_accept_loop(
                         .log(LogLevel::Error, format!("stream connection task failed: {err}"));
                 }
             }
+            handed = recv_handed_off(balancer.as_mut()) => {
+                let Some(handed) = handed else {
+                    continue;
+                };
+                match TcpStream::from_std(handed.stream) {
+                    Ok(stream) => {
+                        spawn_stream_connection(
+                            &mut connections,
+                            stream,
+                            handed.remote,
+                            &route,
+                            &state,
+                            Some(handed.load),
+                        )
+                        .await;
+                    }
+                    Err(err) => {
+                        stream_route_logger(&state, &route)
+                            .await
+                            .log(LogLevel::Error, format!("stream accept() failed: {err}"));
+                    }
+                }
+            }
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, transport_remote)) => {
-                        let nodelay = stream_route_tcp_nodelay(&state, &route).await;
-                        let _ = stream.set_nodelay(nodelay);
-                        let local = stream
-                            .local_addr()
-                            .map(ListenAddress::Inet)
-                            .unwrap_or_else(|_| route.address.clone());
-                        let state = state.clone();
-                        let route = route.clone();
-                        connections.spawn(async move {
-                            handle_stream_accepted(
-                                stream,
-                                ListenAddress::Inet(transport_remote),
-                                local,
-                                route,
-                                state,
-                            )
-                            .await;
-                        });
+                        let (stream, load) = match balancer.as_ref() {
+                            Some(balancer) => match balancer.route(stream, transport_remote) {
+                                Ok(Some((stream, load))) => (stream, Some(load)),
+                                Ok(None) => continue,
+                                Err(err) => {
+                                    stream_route_logger(&state, &route)
+                                        .await
+                                        .log(LogLevel::Error, format!("stream accept() failed: {err}"));
+                                    continue;
+                                }
+                            },
+                            None => (stream, None),
+                        };
+                        spawn_stream_connection(
+                            &mut connections,
+                            stream,
+                            transport_remote,
+                            &route,
+                            &state,
+                            load,
+                        )
+                        .await;
                     }
                     Err(err) => {
                         stream_route_logger(&state, &route)
@@ -90,6 +118,35 @@ pub(in crate::server) async fn stream_accept_loop(
         }
     };
     finish_connection_tasks(connections, shutdown_mode, shutdown).await;
+}
+
+async fn spawn_stream_connection(
+    connections: &mut JoinSet<()>,
+    stream: TcpStream,
+    transport_remote: SocketAddr,
+    route: &StreamRoute,
+    state: &SharedState,
+    load: Option<WorkerLoadGuard>,
+) {
+    let nodelay = stream_route_tcp_nodelay(state, route).await;
+    let _ = stream.set_nodelay(nodelay);
+    let local = stream
+        .local_addr()
+        .map(ListenAddress::Inet)
+        .unwrap_or_else(|_| route.address.clone());
+    let state = state.clone();
+    let route = route.clone();
+    connections.spawn(async move {
+        let _load = load;
+        handle_stream_accepted(
+            stream,
+            ListenAddress::Inet(transport_remote),
+            local,
+            route,
+            state,
+        )
+        .await;
+    });
 }
 
 #[cfg(unix)]

@@ -61,6 +61,7 @@ impl WorkerPool {
         }
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut unix_socket_paths = UnixSocketCleanup::default();
+        let worker_loads = WorkerLoads::new(workers);
 
         for group in groups {
             if group.tcp {
@@ -74,8 +75,11 @@ impl WorkerPool {
                                 )
                             })?;
                         let listeners = clone_tcp_listener(listener.into_std()?, workers)?;
-                        for (spec, listener) in specs.iter_mut().zip(listeners) {
-                            spec.http_tcp.push((listener, group.clone()));
+                        let balancers = accept_balancers(&worker_loads, workers);
+                        for ((spec, listener), balancer) in
+                            specs.iter_mut().zip(listeners).zip(balancers)
+                        {
+                            spec.http_tcp.push((listener, group.clone(), balancer));
                         }
                     }
                     ListenAddress::Unix(path) => {
@@ -153,8 +157,11 @@ impl WorkerPool {
                             io::Error::new(err.kind(), format!("bind() to {address} failed: {err}"))
                         })?;
                     let listeners = clone_tcp_listener(listener.into_std()?, workers)?;
-                    for (spec, listener) in specs.iter_mut().zip(listeners) {
-                        spec.stream_tcp.push((listener, route.clone()));
+                    let balancers = accept_balancers(&worker_loads, workers);
+                    for ((spec, listener), balancer) in
+                        specs.iter_mut().zip(listeners).zip(balancers)
+                    {
+                        spec.stream_tcp.push((listener, route.clone(), balancer));
                     }
                 }
                 ListenAddress::Unix(path) => {
@@ -380,9 +387,9 @@ struct WorkerSpec {
     id: usize,
     http3_control_tx: mpsc::UnboundedSender<Http3Control>,
     http3_control: mpsc::UnboundedReceiver<Http3Control>,
-    http_tcp: Vec<(StdTcpListener, ListenerGroup)>,
+    http_tcp: Vec<(StdTcpListener, ListenerGroup, Option<AcceptBalancer>)>,
     http_quic: Vec<(StdUdpSocket, ListenerGroup)>,
-    stream_tcp: Vec<(StdTcpListener, StreamRoute)>,
+    stream_tcp: Vec<(StdTcpListener, StreamRoute, Option<AcceptBalancer>)>,
     stream_udp: Vec<(StdUdpSocket, StreamRoute)>,
     mail_tcp: Vec<(StdTcpListener, MailRoute)>,
     #[cfg(unix)]
@@ -419,13 +426,13 @@ impl WorkerSpec {
 
     fn prepare(self) -> io::Result<PreparedWorker> {
         let mut http_tcp = Vec::with_capacity(self.http_tcp.len());
-        for (listener, group) in self.http_tcp {
-            http_tcp.push((TcpListener::from_std(listener)?, group));
+        for (listener, group, balancer) in self.http_tcp {
+            http_tcp.push((TcpListener::from_std(listener)?, group, balancer));
         }
         let http_quic = self.http_quic;
         let mut stream_tcp = Vec::with_capacity(self.stream_tcp.len());
-        for (listener, route) in self.stream_tcp {
-            stream_tcp.push((TcpListener::from_std(listener)?, route));
+        for (listener, route, balancer) in self.stream_tcp {
+            stream_tcp.push((TcpListener::from_std(listener)?, route, balancer));
         }
         let mut stream_udp = Vec::with_capacity(self.stream_udp.len());
         for (socket, route) in self.stream_udp {
@@ -474,9 +481,9 @@ impl WorkerSpec {
 struct PreparedWorker {
     id: usize,
     http3_control: mpsc::UnboundedReceiver<Http3Control>,
-    http_tcp: Vec<(TcpListener, ListenerGroup)>,
+    http_tcp: Vec<(TcpListener, ListenerGroup, Option<AcceptBalancer>)>,
     http_quic: Vec<(StdUdpSocket, ListenerGroup)>,
-    stream_tcp: Vec<(TcpListener, StreamRoute)>,
+    stream_tcp: Vec<(TcpListener, StreamRoute, Option<AcceptBalancer>)>,
     stream_udp: Vec<(UdpSocket, StreamRoute)>,
     mail_tcp: Vec<(TcpListener, MailRoute)>,
     #[cfg(unix)]
@@ -517,12 +524,13 @@ async fn worker_main(
         }
     });
     let mut tasks = JoinSet::new();
-    for (listener, group) in worker.http_tcp {
+    for (listener, group, balancer) in worker.http_tcp {
         tasks.spawn(accept_loop(
             listener,
             group,
             state.clone(),
             shutdown.clone(),
+            balancer,
         ));
     }
     tasks.spawn(http3_control_loop(
@@ -540,12 +548,13 @@ async fn worker_main(
             shutdown.clone(),
         ));
     }
-    for (listener, route) in worker.stream_tcp {
+    for (listener, route, balancer) in worker.stream_tcp {
         tasks.spawn(stream_accept_loop(
             listener,
             route,
             state.clone(),
             shutdown.clone(),
+            balancer,
         ));
     }
     #[cfg(unix)]

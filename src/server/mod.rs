@@ -561,12 +561,14 @@ const PROXY_PATH_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'}');
 
 mod accept;
+mod accept_balance;
 mod helpers;
 mod listeners;
 mod run;
 mod shutdown;
 
 use accept::*;
+use accept_balance::*;
 use helpers::*;
 use listeners::*;
 pub use run::run;

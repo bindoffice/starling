@@ -5,6 +5,7 @@ pub(in crate::server) async fn accept_loop(
     group: ListenerGroup,
     state: SharedState,
     mut shutdown: watch::Receiver<ShutdownMode>,
+    mut balancer: Option<AcceptBalancer>,
 ) {
     const CONNECTION_SHUTDOWN_SHARDS: usize = 16;
     let initial_shutdown = *shutdown.borrow_and_update();
@@ -34,48 +35,64 @@ pub(in crate::server) async fn accept_loop(
                 joined = connections.join_next(), if !connections.is_empty() => {
                     log_connection_task_result(&state, joined);
                 }
+                handed = recv_handed_off(balancer.as_mut()) => {
+                    let Some(handed) = handed else {
+                        continue;
+                    };
+                    let stream = match TcpStream::from_std(handed.stream) {
+                        Ok(stream) => stream,
+                        Err(err) => {
+                            state.logger.log(
+                                LogLevel::Error,
+                                format!("accept() socket setup failed: {err}"),
+                            );
+                            continue;
+                        }
+                    };
+                    let conn_shutdown = connection_shutdowns
+                        [next_shutdown_shard % CONNECTION_SHUTDOWN_SHARDS]
+                        .subscribe();
+                    next_shutdown_shard = next_shutdown_shard.wrapping_add(1);
+                    spawn_tcp_http_connection(
+                        &mut connections,
+                        stream,
+                        handed.remote,
+                        &group,
+                        &state,
+                        conn_shutdown,
+                        Some(handed.load),
+                    );
+                }
                 accepted = listener.accept() => {
                     match accepted {
                         Ok((stream, transport_remote)) => {
-                            let (stream, control) = match ClientSocketControl::attach_tcp(stream) {
-                                Ok(stream) => stream,
-                                Err(err) => {
-                                    state.logger.log(
-                                        LogLevel::Error,
-                                        format!("accept() socket setup failed: {err}"),
-                                    );
-                                    continue;
-                                }
+                            let (stream, load) = match balancer.as_ref() {
+                                Some(balancer) => match balancer.route(stream, transport_remote) {
+                                    Ok(Some((stream, load))) => (stream, Some(load)),
+                                    Ok(None) => continue,
+                                    Err(err) => {
+                                        state.logger.log(
+                                            LogLevel::Error,
+                                            format!("accept() socket setup failed: {err}"),
+                                        );
+                                        continue;
+                                    }
+                                },
+                                None => (stream, None),
                             };
-                            let state = state.clone();
-                            let group = group.clone();
                             let conn_shutdown = connection_shutdowns
                                 [next_shutdown_shard % CONNECTION_SHUTDOWN_SHARDS]
                                 .subscribe();
                             next_shutdown_shard = next_shutdown_shard.wrapping_add(1);
-                            connections.spawn(async move {
-                                let local = stream
-                                    .local_addr()
-                                    .map(ListenAddress::Inet)
-                                    .unwrap_or_else(|_| group.address.clone());
-                                let connection = ConnectionAddresses::direct(
-                                    ListenAddress::Inet(transport_remote),
-                                    local,
-                                );
-                                let reset_target = control
-                                    .as_ref()
-                                    .map(|control| TimeoutReset::from_control(control.clone()));
-                                handle_http_connection_with_shutdown(
-                                    stream,
-                                    connection,
-                                    group,
-                                    state,
-                                    reset_target,
-                                    control,
-                                    Some(conn_shutdown),
-                                )
-                                .await;
-                            });
+                            spawn_tcp_http_connection(
+                                &mut connections,
+                                stream,
+                                transport_remote,
+                                &group,
+                                &state,
+                                conn_shutdown,
+                                load,
+                            );
                             // Keep accept from starving already accepted connections when
                             // the listener remains continuously readable.
                             tokio::task::yield_now().await;
@@ -96,6 +113,50 @@ pub(in crate::server) async fn accept_loop(
         let _ = tx.send(shutdown_mode);
     }
     finish_connection_tasks(connections, shutdown_mode, shutdown).await;
+}
+
+fn spawn_tcp_http_connection(
+    connections: &mut JoinSet<()>,
+    stream: TcpStream,
+    transport_remote: SocketAddr,
+    group: &ListenerGroup,
+    state: &SharedState,
+    conn_shutdown: watch::Receiver<ShutdownMode>,
+    load: Option<WorkerLoadGuard>,
+) {
+    let (stream, control) = match ClientSocketControl::attach_tcp(stream) {
+        Ok(stream) => stream,
+        Err(err) => {
+            state.logger.log(
+                LogLevel::Error,
+                format!("accept() socket setup failed: {err}"),
+            );
+            return;
+        }
+    };
+    let state = state.clone();
+    let group = group.clone();
+    connections.spawn(async move {
+        let _load = load;
+        let local = stream
+            .local_addr()
+            .map(ListenAddress::Inet)
+            .unwrap_or_else(|_| group.address.clone());
+        let connection = ConnectionAddresses::direct(ListenAddress::Inet(transport_remote), local);
+        let reset_target = control
+            .as_ref()
+            .map(|control| TimeoutReset::from_control(control.clone()));
+        handle_http_connection_with_shutdown(
+            stream,
+            connection,
+            group,
+            state,
+            reset_target,
+            control,
+            Some(conn_shutdown),
+        )
+        .await;
+    });
 }
 
 pub(in crate::server) fn log_connection_task_result(
