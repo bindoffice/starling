@@ -10,13 +10,28 @@ const H3_BODY_CHUNK_SIZE: usize = 16 * 1024;
 
 pub(super) async fn send_h3_response(
     send: &mut H3SendStream,
-    mut response: Response,
+    response: Response,
     request_method: &str,
     server_tokens: ServerTokens,
 ) -> io::Result<()> {
-    prepare_response_headers(&mut response, server_tokens);
-    let mut builder = HttpResponse::builder()
-        .status(StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+    send_h3_response_prepared(send, response, request_method, server_tokens, false).await
+}
+
+pub(super) async fn send_h3_response_prepared(
+    send: &mut H3SendStream,
+    mut response: Response,
+    request_method: &str,
+    server_tokens: ServerTokens,
+    prepared: bool,
+) -> io::Result<()> {
+    if !prepared {
+        prepare_response_headers(&mut response, server_tokens);
+    }
+    let mut response_head = HttpResponse::new(());
+    *response_head.status_mut() =
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let headers = response_head.headers_mut();
+    headers.reserve(response.headers.len());
     for header in &response.headers {
         if is_h2_connection_header(&header.name) {
             continue;
@@ -27,9 +42,8 @@ pub(super) async fn send_h3_response(
         let Ok(value) = h2_header_value(&header.value) else {
             continue;
         };
-        builder = builder.header(name, value);
+        headers.append(name, value);
     }
-    let response_head = builder.body(()).map_err(io::Error::other)?;
 
     let is_head = request_method.eq_ignore_ascii_case("HEAD");
     let has_body = !is_head && !response.body.is_empty();

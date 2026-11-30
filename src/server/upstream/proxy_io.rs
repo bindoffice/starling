@@ -126,8 +126,13 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
         }
     };
     let head_result = {
-        let mut reader = TimedReader::new(&mut connection.reader, context.proxy_read_timeout);
-        read_upstream_response_head(&mut reader, context.proxy_buffering.buffer_size).await
+        let sleep = connection.read_sleep.take();
+        let mut reader =
+            TimedReader::with_sleep(&mut connection.reader, context.proxy_read_timeout, sleep);
+        let result =
+            read_upstream_response_head(&mut reader, context.proxy_buffering.buffer_size).await;
+        connection.read_sleep = reader.into_sleep();
+        result
     };
     let mut head = match head_result {
         Ok(head) => head,
@@ -174,14 +179,14 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
             header_time,
         });
     }
-    let stream_reuse = stream_reuse_allowed
-        && !write_incomplete
-        && can_reuse_stream_head(outgoing, version, &head);
     let body_streaming_allowed = streaming_allowed && !outgoing.method.eq_ignore_ascii_case("HEAD");
     if body_streaming_allowed
         && head.body_kind != UpstreamBodyKind::None
         && can_stream_response(context, head.status, &head.headers)
     {
+        let stream_reuse = stream_reuse_allowed
+            && !write_incomplete
+            && can_reuse_stream_head(outgoing, version, &head);
         let (reuse_tx, reuse_rx) = deferred_stream_connection(stream_reuse);
         let body = spawn_http1_body_stream(
             connection,
@@ -212,6 +217,9 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
         let threshold = buffered_stream_threshold(context);
         match head.body_kind {
             UpstreamBodyKind::ContentLength(length) if length > threshold => {
+                let stream_reuse = stream_reuse_allowed
+                    && !write_incomplete
+                    && can_reuse_stream_head(outgoing, version, &head);
                 let rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));
                 let (prefix, rate) = streaming_prefetch::prefetch_content_length(
                     &mut connection.reader,
@@ -249,6 +257,9 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
                 });
             }
             UpstreamBodyKind::Chunked => {
+                let stream_reuse = stream_reuse_allowed
+                    && !write_incomplete
+                    && can_reuse_stream_head(outgoing, version, &head);
                 let rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));
                 match streaming_prefetch::prefetch_chunked(
                     &mut connection.reader,
@@ -362,18 +373,20 @@ pub(in crate::server) async fn timed_connection_proxy_exchange(
         }
     }
     let response = {
-        let mut reader = TimedReader::new(&mut connection.reader, context.proxy_read_timeout);
-        read_upstream_response_body(
-            &mut reader,
-            head,
-            limit_rate,
-            UpstreamBodyBufferPolicy::upstream(
-                &context.proxy_buffering,
-                !ignores_accel_buffering(&context.proxy_ignore_headers),
-            ),
-        )
-        .await
-        .map_err(proxy_failure_from_io)?
+        let buffer_options = UpstreamBodyBufferOptions::for_upstream_headers(
+            &context.proxy_buffering,
+            !ignores_accel_buffering(&context.proxy_ignore_headers),
+            &head.headers,
+            head.body_kind,
+        );
+        let sleep = connection.read_sleep.take();
+        let mut reader =
+            TimedReader::with_sleep(&mut connection.reader, context.proxy_read_timeout, sleep);
+        let result =
+            read_upstream_response_body_with_options(&mut reader, head, limit_rate, buffer_options)
+                .await;
+        connection.read_sleep = reader.into_sleep();
+        result.map_err(proxy_failure_from_io)?
     };
     let reusable = connection.reader.buffer().is_empty();
     Ok(ConnectionProxyOutcome {

@@ -222,7 +222,7 @@ async fn local_certificate_completes_tls_handshake_with_sni() {
     let server_task = tokio::spawn(async move {
         let stream = accept_http_tls(server_io, tls_config).await.unwrap();
         let mut connection = ConnectionAddresses::direct(ListenAddress::Inet(remote), local);
-        connection.tls = Some(tls_connection_info(stream.get_ref().1));
+        connection.tls = Some(Arc::new(tls_connection_info(stream.get_ref().1)));
         handle_io(stream, connection, group, state).await;
     });
 

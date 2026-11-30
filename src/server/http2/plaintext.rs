@@ -18,7 +18,7 @@ pub(in crate::server) async fn handle_plaintext_http_connection<S>(
     nodelay: Option<ClientSocketControl>,
     mut shutdown: Option<watch::Receiver<ShutdownMode>>,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     let timeout = {
         let config = state.current_config();

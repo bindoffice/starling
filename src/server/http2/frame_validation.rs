@@ -142,8 +142,58 @@ impl<S: Unpin> FrameValidatedStream<S> {
                 self.frame_buffer.extend_from_slice(&bytes[..length]);
                 self.payload_remaining -= length;
                 bytes = &bytes[length..];
-                self.record_frame_timeout();
                 self.finish_frame();
+                continue;
+            }
+
+            // Fast path: a complete frame is already available in `bytes`, so
+            // validate its payload in place and append directly to `ready`
+            // without staging through `self.header` and `self.frame_buffer`.
+            if self.header_len == 0 && bytes.len() >= FRAME_HEADER_LEN {
+                let header: &[u8; FRAME_HEADER_LEN] = bytes[..FRAME_HEADER_LEN]
+                    .try_into()
+                    .expect("slice length checked above");
+                let frame_length = frame_length(header);
+                let kind = header[3];
+                let flags = header[4];
+                let stream_id = frame_stream_id(header);
+                if let Some(reason) =
+                    invalid_frame_shape(kind, flags, frame_length, self.max_frame_size)
+                {
+                    self.begin_goaway(reason);
+                    break;
+                }
+                if kind == FRAME_PUSH_PROMISE {
+                    self.begin_goaway(h2::Reason::PROTOCOL_ERROR);
+                    break;
+                }
+                if kind == FRAME_SETTINGS && flags & FLAG_SETTINGS_ACK != 0 {
+                    self.settings_acked.store(true, Ordering::Relaxed);
+                }
+                self.last_stream_id = self.last_stream_id.max(stream_id);
+                let total = FRAME_HEADER_LEN + frame_length;
+                if bytes.len() >= total {
+                    self.payload_kind = kind;
+                    self.payload_stream_id = stream_id;
+                    self.start_frame_payload(kind, flags, stream_id, frame_length);
+                    if frame_length != 0
+                        && let Err(reason) = self.inspect_payload(&bytes[FRAME_HEADER_LEN..total])
+                    {
+                        self.begin_goaway(reason);
+                        break;
+                    }
+                    self.ready.extend_from_slice(&bytes[..total]);
+                    self.timeouts.frame_complete();
+                    bytes = &bytes[total..];
+                    continue;
+                }
+                self.frame_buffer.clear();
+                self.frame_buffer.extend_from_slice(header);
+                self.payload_remaining = frame_length;
+                self.payload_kind = kind;
+                self.payload_stream_id = stream_id;
+                self.start_frame_payload(kind, flags, stream_id, frame_length);
+                bytes = &bytes[FRAME_HEADER_LEN..];
                 continue;
             }
 
@@ -181,8 +231,10 @@ impl<S: Unpin> FrameValidatedStream<S> {
             self.payload_kind = kind;
             self.payload_stream_id = stream_id;
             self.start_frame_payload(kind, flags, stream_id, frame_length);
-            self.record_frame_timeout();
             self.finish_frame();
+        }
+        if self.fatal.is_none() {
+            self.record_frame_timeout();
         }
     }
 
@@ -390,8 +442,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for FrameValidatedStream<S> {
                 return Poll::Ready(Ok(()));
             }
 
-            let mut input = [0_u8; 8192];
-            let mut read = ReadBuf::new(&mut input);
+            let mut input = [std::mem::MaybeUninit::<u8>::uninit(); 8192];
+            let mut read = ReadBuf::uninit(&mut input);
             match Pin::new(&mut this.inner).poll_read(cx, &mut read) {
                 Poll::Ready(Ok(())) if read.filled().is_empty() => this.eof = true,
                 Poll::Ready(Ok(())) => {

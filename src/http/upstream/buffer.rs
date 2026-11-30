@@ -31,14 +31,47 @@ impl UpstreamBodyBufferOptions {
     }
 
     pub fn upstream(config: &UpstreamBufferingConfig) -> Self {
-        Self::configured(config, config.enabled)
+        Self::configured(config, config.enabled, true)
     }
 
     pub fn buffered(config: &UpstreamBufferingConfig) -> Self {
-        Self::configured(config, true)
+        Self::configured(config, true, true)
     }
 
-    fn configured(config: &UpstreamBufferingConfig, enabled: bool) -> Self {
+    pub fn for_upstream_headers(
+        config: &UpstreamBufferingConfig,
+        honor_x_accel_buffering: bool,
+        headers: &[Header],
+        body_kind: UpstreamBodyKind,
+    ) -> Self {
+        if honor_x_accel_buffering {
+            match parse_accel_buffering(headers) {
+                Some(AccelBuffering::No) => return Self::memory(MAX_BODY_BYTES),
+                Some(AccelBuffering::Yes) => {
+                    let needs_temp = !matches!(body_kind, UpstreamBodyKind::None)
+                        && !matches!(
+                            body_kind,
+                            UpstreamBodyKind::ContentLength(len)
+                                if len <= config.total_buffers_size() as u64
+                        );
+                    return Self::configured(config, true, needs_temp);
+                }
+                None => {}
+            }
+        }
+        let needs_temp = !matches!(body_kind, UpstreamBodyKind::None)
+            && !matches!(
+                body_kind,
+                UpstreamBodyKind::ContentLength(len) if len <= config.total_buffers_size() as u64
+            );
+        Self::configured(config, config.enabled, needs_temp)
+    }
+
+    fn configured(
+        config: &UpstreamBufferingConfig,
+        enabled: bool,
+        include_temp_path: bool,
+    ) -> Self {
         if !enabled {
             return Self::memory(MAX_BODY_BYTES);
         }
@@ -47,7 +80,7 @@ impl UpstreamBodyBufferOptions {
             busy_limit: config.resolved_busy_buffers_size(),
             buffer_count: config.buffers.count,
             buffer_size: config.buffers.size,
-            temp_path: Some(config.temp_path.clone()),
+            temp_path: include_temp_path.then(|| config.temp_path.clone()),
             max_temp_file_size: config.resolved_max_temp_file_size(),
             write_size: config.resolved_temp_file_write_size(),
         }
@@ -78,6 +111,24 @@ impl BodyBuffer {
             guard: None,
             length: 0,
         }
+    }
+
+    pub(crate) fn can_read_direct_into_memory(&self, length: u64) -> bool {
+        self.file.is_none()
+            && self.memory.is_empty()
+            && self.length == 0
+            && length <= self.options.memory_limit as u64
+    }
+
+    pub(crate) async fn read_exact_into_memory<R: AsyncReadExt + Unpin>(
+        &mut self,
+        reader: &mut R,
+        length: usize,
+    ) -> io::Result<()> {
+        self.memory.resize(length, 0);
+        reader.read_exact(&mut self.memory).await?;
+        self.length = length as u64;
+        Ok(())
     }
 
     pub(crate) async fn append(&mut self, data: &[u8]) -> io::Result<()> {

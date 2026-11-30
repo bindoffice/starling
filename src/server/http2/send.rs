@@ -15,6 +15,7 @@ pub(in crate::server) async fn send_h2_response(
         chunk_size,
         false,
         false,
+        false,
     )
     .await
 }
@@ -26,6 +27,7 @@ pub(in crate::server) async fn send_h2_response_with_sendfile(
     server_tokens: ServerTokens,
     chunk_size: usize,
     sendfile: bool,
+    prepared: bool,
 ) -> io::Result<()> {
     send_h2_response_inner(
         respond,
@@ -35,6 +37,7 @@ pub(in crate::server) async fn send_h2_response_with_sendfile(
         chunk_size,
         sendfile,
         false,
+        prepared,
     )
     .await
 }
@@ -54,10 +57,12 @@ pub(in crate::server) async fn send_h2_response_discarding_request_body(
         chunk_size,
         false,
         true,
+        false,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_h2_response_inner(
     mut respond: SendResponse<Bytes>,
     mut response: Response,
@@ -66,10 +71,16 @@ async fn send_h2_response_inner(
     chunk_size: usize,
     sendfile: bool,
     discard_request_body: bool,
+    prepared: bool,
 ) -> io::Result<()> {
-    prepare_response_headers(&mut response, server_tokens);
-    let mut builder = HttpResponse::builder()
-        .status(StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+    if !prepared {
+        prepare_response_headers(&mut response, server_tokens);
+    }
+    let mut response_head = HttpResponse::new(());
+    *response_head.status_mut() =
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let headers = response_head.headers_mut();
+    headers.reserve(response.headers.len());
     for header in &response.headers {
         if is_h2_connection_header(&header.name) {
             continue;
@@ -80,9 +91,8 @@ async fn send_h2_response_inner(
         let Ok(value) = h2_header_value(&header.value) else {
             continue;
         };
-        builder = builder.header(name, value);
+        headers.append(name, value);
     }
-    let response_head = builder.body(()).map_err(io::Error::other)?;
     let is_head = request_method.eq_ignore_ascii_case("HEAD");
     let has_body = !is_head && !response.body.is_empty();
     let has_trailers = !is_head

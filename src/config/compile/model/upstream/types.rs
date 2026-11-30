@@ -12,6 +12,17 @@ pub struct UpstreamConfig {
     pub next: Arc<AtomicUsize>,
 }
 
+impl UpstreamConfig {
+    pub fn tracks_active_connections(&self) -> bool {
+        matches!(
+            self.method,
+            UpstreamMethod::LeastConn
+                | UpstreamMethod::LeastTime(_)
+                | UpstreamMethod::Random { two: true }
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UpstreamKeepaliveConfig {
     pub max_cached: usize,
@@ -79,6 +90,7 @@ impl UpstreamAttemptTiming {
 #[derive(Debug, Clone)]
 pub struct UpstreamServer {
     pub address: String,
+    pub parsed_target: Option<(Arc<str>, u16)>,
     pub weight: usize,
     pub max_conns: usize,
     pub max_fails: usize,
@@ -86,8 +98,26 @@ pub struct UpstreamServer {
     pub backup: bool,
     pub down: bool,
     pub(in crate::config::compile) active: Arc<AtomicUsize>,
-    pub(in crate::config::compile) health: Arc<Mutex<UpstreamHealth>>,
+    pub(in crate::config::compile) health: Arc<UpstreamHealthState>,
     pub(in crate::config::compile) timing: Arc<Mutex<UpstreamTiming>>,
+}
+
+#[derive(Debug)]
+pub(in crate::config::compile) struct UpstreamHealthState {
+    pub(in crate::config::compile) failures: AtomicUsize,
+    pub(in crate::config::compile) inner: Mutex<UpstreamHealth>,
+}
+
+impl UpstreamHealthState {
+    pub(in crate::config::compile) fn new() -> Self {
+        Self {
+            failures: AtomicUsize::new(0),
+            inner: Mutex::new(UpstreamHealth {
+                failures: 0,
+                checked: None,
+            }),
+        }
+    }
 }
 
 #[derive(Debug)]

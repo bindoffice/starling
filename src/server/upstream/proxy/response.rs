@@ -53,7 +53,11 @@ pub(super) async fn finalize_proxy_response(
         single_range: false,
     };
     response.set_early_hints(early_hints);
-    capture_upstream_control(&mut response, &context.proxy_ignore_headers);
+    capture_upstream_control_with_options(
+        &mut response,
+        &context.proxy_ignore_headers,
+        should_capture_upstream_headers(context),
+    );
     response.headers =
         filter_proxy_response_headers(std::mem::take(&mut response.headers), context);
     if context.proxy_pass_trailers {

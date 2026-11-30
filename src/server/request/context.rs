@@ -53,18 +53,28 @@ pub(in crate::server) async fn timeout_io<T>(
     if duration == Duration::ZERO {
         return future.await;
     }
-    match tokio::time::timeout(duration, future).await {
-        Ok(result) => result,
-        Err(_) => Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "I/O operation timed out",
-        )),
-    }
+    let mut future = std::pin::pin!(future);
+    let mut sleep: Option<Pin<Box<tokio::time::Sleep>>> = None;
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(result) = future.as_mut().poll(cx) {
+            return Poll::Ready(result);
+        }
+        let sleep = sleep.get_or_insert_with(|| Box::pin(tokio::time::sleep(duration)));
+        if std::future::Future::poll(sleep.as_mut(), cx).is_ready() {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "I/O operation timed out",
+            )));
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 pub(in crate::server) struct TimeoutState {
     pub(in crate::server) timeout: Duration,
     pub(in crate::server) sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    pub(in crate::server) needs_reset: bool,
     pub(in crate::server) expired: bool,
 }
 
@@ -73,15 +83,26 @@ impl TimeoutState {
         Self {
             timeout,
             sleep: None,
+            needs_reset: false,
+            expired: false,
+        }
+    }
+
+    pub(in crate::server) fn with_sleep(
+        timeout: Duration,
+        sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    ) -> Self {
+        Self {
+            timeout,
+            needs_reset: sleep.is_some(),
+            sleep,
             expired: false,
         }
     }
 
     pub(in crate::server) fn reset(&mut self) {
-        if let Some(sleep) = self.sleep.as_mut() {
-            sleep
-                .as_mut()
-                .reset(tokio::time::Instant::now() + self.timeout);
+        if self.sleep.is_some() {
+            self.needs_reset = true;
         }
     }
 
@@ -89,9 +110,22 @@ impl TimeoutState {
         if self.timeout == Duration::ZERO {
             return false;
         }
-        let sleep = self
-            .sleep
-            .get_or_insert_with(|| Box::pin(tokio::time::sleep(self.timeout)));
+        let sleep = match self.sleep.as_mut() {
+            Some(sleep) => {
+                if self.needs_reset {
+                    sleep
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + self.timeout);
+                    self.needs_reset = false;
+                }
+                sleep
+            }
+            None => {
+                self.needs_reset = false;
+                self.sleep
+                    .insert(Box::pin(tokio::time::sleep(self.timeout)))
+            }
+        };
         if std::future::Future::poll(sleep.as_mut(), cx).is_ready() {
             self.expired = true;
         }
@@ -110,6 +144,21 @@ impl<'a, R> TimedReader<'a, R> {
             inner,
             timeout: TimeoutState::new(timeout),
         }
+    }
+
+    pub(in crate::server) fn with_sleep(
+        inner: &'a mut R,
+        timeout: Duration,
+        sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    ) -> Self {
+        Self {
+            inner,
+            timeout: TimeoutState::with_sleep(timeout, sleep),
+        }
+    }
+
+    pub(in crate::server) fn into_sleep(self) -> Option<Pin<Box<tokio::time::Sleep>>> {
+        self.timeout.sleep
     }
 }
 
@@ -293,7 +342,7 @@ pub(in crate::server) fn select_server<'a>(
 
 fn select_server_id(http: &HttpConfig, group: &ListenerGroup, host: &str) -> usize {
     let host = host.trim_end_matches('.');
-    for server_id in &group.server_ids {
+    for server_id in group.server_ids.iter() {
         let server = &http.servers[*server_id];
         if server.names.iter().any(
             |name| matches!(name, ServerName::Exact(value) if value.eq_ignore_ascii_case(host)),
@@ -302,7 +351,7 @@ fn select_server_id(http: &HttpConfig, group: &ListenerGroup, host: &str) -> usi
         }
     }
     let mut wildcard_match: Option<(usize, usize)> = None;
-    for server_id in &group.server_ids {
+    for server_id in group.server_ids.iter() {
         let server = &http.servers[*server_id];
         for name in server.names.iter() {
             let specificity = name.wildcard_specificity(host).unwrap_or(0);
@@ -315,7 +364,7 @@ fn select_server_id(http: &HttpConfig, group: &ListenerGroup, host: &str) -> usi
     if let Some((server_id, _)) = wildcard_match {
         return server_id;
     }
-    for server_id in &group.server_ids {
+    for server_id in group.server_ids.iter() {
         let server = &http.servers[*server_id];
         if server
             .names

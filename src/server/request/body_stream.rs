@@ -1,6 +1,6 @@
 use super::*;
 use crate::http::{RequestBodySender, RequestBodyStream, RequestHead};
-use tokio::io::{AsyncBufReadExt, ReadHalf};
+use tokio::io::AsyncBufReadExt;
 use tokio::task::JoinHandle;
 
 mod h2;
@@ -15,24 +15,25 @@ enum BodyFraming {
     Chunked,
 }
 
-pub(in crate::server) struct Http1BodyTask<S>
+pub(in crate::server) struct Http1BodyTask<R>
 where
-    S: AsyncRead + Send + 'static,
+    R: AsyncRead + Unpin + Send + 'static,
 {
     stream: RequestBodyStream,
-    task: JoinHandle<(BufReader<ReadHalf<S>>, io::Result<()>)>,
+    task: JoinHandle<(BufReader<R>, io::Result<()>)>,
     initial_error: Option<String>,
 }
 
-impl<S> Http1BodyTask<S>
+impl<R> Http1BodyTask<R>
 where
-    S: AsyncRead + Send + 'static,
+    R: AsyncRead + Unpin + Send + 'static,
 {
     pub(in crate::server) fn spawn(
-        mut reader: BufReader<ReadHalf<S>>,
+        mut reader: BufReader<R>,
         head: &RequestHead,
         timeout: Duration,
         limit: u64,
+        client_abort: Option<ClientAbortState>,
     ) -> Option<Self> {
         let mut framing = if head.chunked {
             BodyFraming::Chunked
@@ -69,6 +70,16 @@ where
             let mut reader = reader;
             let result = pump_body(&mut reader, framing, timeout, limit, &sender, initial).await;
             if let Err(error) = &result {
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::BrokenPipe
+                ) && let Some(abort) = &client_abort
+                {
+                    abort.mark_client_eof();
+                }
                 sender
                     .fail(crate::http::clone_request_body_error(error))
                     .await;
@@ -99,9 +110,7 @@ where
         self.stream.close().await;
     }
 
-    pub(in crate::server) async fn finish(
-        self,
-    ) -> io::Result<(BufReader<ReadHalf<S>>, io::Result<()>)> {
+    pub(in crate::server) async fn finish(self) -> io::Result<(BufReader<R>, io::Result<()>)> {
         self.task
             .await
             .map_err(|error| io::Error::other(error.to_string()))
@@ -182,9 +191,9 @@ fn validate_buffered_trailers(mut buffer: &[u8]) -> io::Result<()> {
     }
 }
 
-fn take_buffered_chunked_body<S>(reader: &mut BufReader<ReadHalf<S>>) -> Option<Bytes>
+fn take_buffered_chunked_body<R>(reader: &mut BufReader<R>) -> Option<Bytes>
 where
-    S: AsyncRead + Send + 'static,
+    R: AsyncRead + Unpin + Send + 'static,
 {
     let buffer = reader.buffer();
     let mut consumed = 0;

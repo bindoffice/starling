@@ -56,7 +56,7 @@ impl RequestHead {
             }
         }
 
-        if ignore_invalid_headers && !underscores_in_headers {
+        if ignore_invalid_headers && !underscores_in_headers && !self.invalid_headers.is_empty() {
             let invalid_indices: HashSet<usize> = self
                 .invalid_headers
                 .iter()

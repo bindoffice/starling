@@ -75,6 +75,7 @@ pub(in crate::server) fn spawn_prefetched_content_length_stream(
         created,
         idle_since,
         requests,
+        ..
     } = connection;
     spawn_buffered_stream(
         buffer_options,

@@ -36,7 +36,7 @@ pub async fn run(
     let proxy_cache = Arc::new(ProxyCacheRegistry::new(config.http.as_ref()));
     let upstream_keepalive = Arc::new(UpstreamKeepalivePool::default());
     let (reload_tx, _) = watch::channel(0_u64);
-    let state = SharedState {
+    let state = SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config,
             listener_groups,
@@ -44,6 +44,7 @@ pub async fn run(
             upstream_keepalive_generation: upstream_keepalive.generation(),
         })),
         reload: Arc::new(reload_tx),
+        shard_reloads: Mutex::new(Vec::new()),
         tls_configs: Arc::new(RwLock::new(tls_configs)),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),
@@ -58,12 +59,11 @@ pub async fn run(
         limits: Arc::new(Mutex::new(LimitState::default())),
         stats: Arc::new(ConnectionStats::default()),
         upstream_keepalive,
-        upstream_keepalive_worker: 0,
         proxy_cache,
         client_tls_cache: Arc::new(ClientTlsConfigCache::default()),
         http2_budget: Arc::new(Http2Budget::new()),
         auto_https,
-    };
+    });
     let stream_routes = {
         let config = state.current_config();
         build_stream_routes(&config)

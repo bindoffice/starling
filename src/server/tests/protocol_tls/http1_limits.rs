@@ -19,7 +19,7 @@ async fn handles_expect_continue_and_pipelined_keepalive_requests() {
     let logger = Arc::new(Logger::new(&config.core.error_logs, &config.prefix).unwrap());
     let http_error_loggers = build_http_error_loggers(&config).unwrap();
     let (reload, _) = watch::channel(0_u64);
-    let state = SharedState {
+    let state = SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: config.clone(),
             listener_groups: build_listener_groups(&config).into(),
@@ -27,6 +27,7 @@ async fn handles_expect_continue_and_pipelined_keepalive_requests() {
             upstream_keepalive_generation: 0,
         })),
         reload: Arc::new(reload),
+        shard_reloads: Mutex::new(Vec::new()),
         tls_configs: Arc::new(RwLock::new(HashMap::new())),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),
@@ -45,12 +46,11 @@ async fn handles_expect_continue_and_pipelined_keepalive_requests() {
         limits: Arc::new(Mutex::new(LimitState::default())),
         stats: Arc::new(ConnectionStats::default()),
         upstream_keepalive: Arc::new(UpstreamKeepalivePool::default()),
-        upstream_keepalive_worker: 0,
         proxy_cache: Arc::new(ProxyCacheRegistry::new(config.http.as_ref())),
         client_tls_cache: Arc::new(ClientTlsConfigCache::default()),
         http2_budget: Arc::new(Http2Budget::new()),
         auto_https: Arc::new(AutoHttpsState::new(config.auto_https.clone())),
-    };
+    });
     let (mut client, server) = tokio::io::duplex(64 * 1024);
     let task = tokio::spawn(handle_io(
         server,

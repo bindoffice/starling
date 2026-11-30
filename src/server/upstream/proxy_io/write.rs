@@ -10,7 +10,8 @@ pub(in crate::server) async fn write_proxy_request<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    write_proxy_request_timed(stream, outgoing, version, None).await
+    let mut scratch = Vec::new();
+    write_proxy_request_timed(stream, outgoing, version, None, &mut scratch).await
 }
 
 pub(super) async fn write_proxy_request_timed<S>(
@@ -18,11 +19,12 @@ pub(super) async fn write_proxy_request_timed<S>(
     outgoing: &ProxyRequestMessage,
     version: &str,
     timeout: Option<Duration>,
+    request: &mut Vec<u8>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut request = proxy_request_head(outgoing, version);
+    write_proxy_request_head_into(outgoing, version, request);
     let mut body_total = 0_u64;
     let first_chunk = match &outgoing.body_stream {
         Some(body) => match body
@@ -33,7 +35,7 @@ where
             Err(error) => {
                 // The request head is still observable by the upstream before
                 // a streaming body error aborts the exchange.
-                write_all_timed(stream, &request, timeout).await?;
+                write_all_timed(stream, request, timeout).await?;
                 return Err(error);
             }
         },
@@ -45,7 +47,7 @@ where
     };
     let mut chunked_complete = false;
     if let Some(chunk) = first_chunk.as_ref().filter(|chunk| !chunk.is_empty()) {
-        append_request_body_chunk(&mut request, chunk, outgoing.body_chunked);
+        append_request_body_chunk(request, chunk, outgoing.body_chunked);
         if outgoing.body_chunked
             && outgoing
                 .body_stream
@@ -53,29 +55,35 @@ where
                 .is_some_and(|body| body.channel_ended())
             && !first_chunk_pending
         {
-            append_request_trailers(&mut request, outgoing.body_stream.as_ref()).await;
+            append_request_trailers(request, outgoing.body_stream.as_ref()).await;
             chunked_complete = true;
         }
     }
     if outgoing.body_stream.is_none() {
         request.extend_from_slice(&outgoing.body);
     }
-    write_all_timed(stream, &request, timeout).await?;
+    write_all_timed(stream, request, timeout).await?;
     write_remaining_proxy_body(stream, outgoing, body_total, chunked_complete, timeout).await
 }
 
-pub(super) fn proxy_request_head(outgoing: &ProxyRequestMessage, version: &str) -> Vec<u8> {
-    let mut head = Vec::with_capacity(
-        outgoing.method.len()
-            + outgoing.path.len()
-            + version.len()
-            + outgoing
-                .headers
-                .iter()
-                .map(|(name, value)| name.len() + value.len() + 4)
-                .sum::<usize>()
-            + 16,
-    );
+pub(super) fn write_proxy_request_head_into(
+    outgoing: &ProxyRequestMessage,
+    version: &str,
+    head: &mut Vec<u8>,
+) {
+    head.clear();
+    let needed = outgoing.method.len()
+        + outgoing.path.len()
+        + version.len()
+        + outgoing
+            .headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len() + 4)
+            .sum::<usize>()
+        + 16;
+    if head.capacity() < needed {
+        head.reserve(needed - head.len());
+    }
     head.extend_from_slice(outgoing.method.as_bytes());
     head.push(b' ');
     head.extend_from_slice(outgoing.path.as_bytes());
@@ -111,7 +119,6 @@ pub(super) fn proxy_request_head(outgoing: &ProxyRequestMessage, version: &str) 
         head.extend_from_slice(b"\r\n");
     }
     head.extend_from_slice(b"\r\n");
-    head
 }
 
 pub(super) async fn write_remaining_proxy_body<S>(

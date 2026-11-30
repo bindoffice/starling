@@ -224,6 +224,7 @@ async fn process_request_inner(
                 .await;
         response = outcome.response;
         context = outcome.context;
+        sync_upstream_response_variables(variables, &response);
     }
 
     if let Some(redirect) = response.take_upstream_redirect() {
@@ -253,7 +254,6 @@ async fn process_request_inner(
         content.upstream(),
         cache_status_is_hit(&variables.upstream_cache_status),
     );
-    sync_upstream_response_variables(variables, &response);
     Processed {
         response,
         context,
@@ -314,15 +314,13 @@ pub(super) fn tunnel_request_outcome(
 }
 
 fn sync_upstream_response_variables(variables: &mut Variables, response: &Response) {
-    let headers = response.upstream_headers();
-    let trailers = response.upstream_trailers();
-    if headers.is_empty() && trailers.is_empty() {
+    let headers = response.upstream_headers_arc();
+    let trailers = response.upstream_trailers_arc();
+    if headers.is_none() && trailers.is_none() {
         return;
     }
-    variables.upstream_headers.clear();
-    variables.upstream_headers.extend_from_slice(headers);
-    variables.upstream_trailers.clear();
-    variables.upstream_trailers.extend_from_slice(trailers);
+    variables.upstream_headers = headers;
+    variables.upstream_trailers = trailers;
 }
 
 fn consume_uri_change(uri_changes: &mut usize) -> bool {

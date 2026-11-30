@@ -131,6 +131,13 @@ pub(in crate::server) async fn resolve_proxy_targets(
     if let Some(upstream) = &proxy.upstream
         && let Some(config) = http.upstreams.get(upstream)
     {
+        let peer = if peer.is_some() {
+            peer
+        } else if matches!(config.method, UpstreamMethod::IpHash) {
+            variables.remote_addr.parse::<IpAddr>().ok()
+        } else {
+            None
+        };
         let hash_key = config
             .hash_key
             .as_deref()
@@ -223,19 +230,28 @@ pub(in crate::server) fn resolve_upstream_config(
     peer: Option<IpAddr>,
     hash_key: Option<&str>,
 ) -> Vec<ResolvedUpstreamTarget> {
+    let tracks_active = config.tracks_active_connections();
+    let record_timing = matches!(config.method, UpstreamMethod::LeastTime(_));
     if config.servers.len() == 1 {
         let server = &config.servers[0];
-        if !server.is_available() {
+        let check_health = server.backup;
+        if !server.has_capacity() || (check_health && !server.health_available()) {
             return Vec::new();
         }
-        return parse_upstream_address(&server.address)
+        let needs_guard = check_health || record_timing || tracks_active || server.max_conns != 0;
+        let parsed = server
+            .parsed_target
+            .as_ref()
+            .map(|(host, port)| (host.to_string(), *port))
+            .or_else(|| parse_upstream_address(&server.address));
+        return parsed
             .map(|(host, port)| {
                 vec![ResolvedUpstreamTarget {
                     host,
                     port,
-                    check_health: server.backup,
-                    record_timing: matches!(config.method, UpstreamMethod::LeastTime(_)),
-                    peer: Some(server.clone()),
+                    check_health,
+                    record_timing,
+                    peer: needs_guard.then(|| server.clone()),
                 }]
             })
             .unwrap_or_default();
@@ -246,16 +262,22 @@ pub(in crate::server) fn resolve_upstream_config(
         .filter(|server| !server.backup && !server.down)
         .count();
     let primary_health = primary_peers != 1;
-    let record_timing = matches!(config.method, UpstreamMethod::LeastTime(_));
     config
         .select_candidates_with(peer, hash_key)
         .into_iter()
         .filter_map(|server| {
             let check_health = server.backup || primary_health;
-            parse_upstream_address(&server.address).map(|(host, port)| ResolvedUpstreamTarget {
+            let needs_guard =
+                check_health || record_timing || tracks_active || server.max_conns != 0;
+            let parsed = server
+                .parsed_target
+                .as_ref()
+                .map(|(host, port)| (host.to_string(), *port))
+                .or_else(|| parse_upstream_address(&server.address));
+            parsed.map(|(host, port)| ResolvedUpstreamTarget {
                 host,
                 port,
-                peer: Some(server.clone()),
+                peer: needs_guard.then(|| server.clone()),
                 check_health,
                 record_timing,
             })

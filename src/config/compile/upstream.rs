@@ -28,8 +28,10 @@ pub(super) fn compile_upstream(
                         "invalid number of arguments in \"server\" directive",
                     ));
                 }
+                let parsed_target = pre_parse_upstream_address(&child.args[0]);
                 let mut server = UpstreamServer {
                     address: child.args[0].clone(),
+                    parsed_target,
                     weight: 1,
                     max_conns: 0,
                     max_fails: 1,
@@ -37,10 +39,7 @@ pub(super) fn compile_upstream(
                     backup: false,
                     down: false,
                     active: Arc::new(AtomicUsize::new(0)),
-                    health: Arc::new(Mutex::new(UpstreamHealth {
-                        failures: 0,
-                        checked: None,
-                    })),
+                    health: Arc::new(UpstreamHealthState::new()),
                     timing: Arc::new(Mutex::new(UpstreamTiming::default())),
                 };
                 for option in &child.args[1..] {
@@ -237,6 +236,19 @@ pub(super) fn compile_upstream(
         keepalive: Some(keepalive),
         next: Arc::new(AtomicUsize::new(0)),
     })
+}
+
+fn pre_parse_upstream_address(value: &str) -> Option<(Arc<str>, u16)> {
+    if value.starts_with("unix:") {
+        return Some((Arc::from(value), 0));
+    }
+    if let Ok(address) = value.parse::<std::net::SocketAddr>() {
+        return Some((Arc::from(address.ip().to_string()), address.port()));
+    }
+    if let Some((host, port)) = value.rsplit_once(':') {
+        return Some((Arc::from(host.trim_matches(['[', ']'])), port.parse().ok()?));
+    }
+    Some((Arc::from(value), 80))
 }
 
 pub(super) fn validate_upstream_method_args(

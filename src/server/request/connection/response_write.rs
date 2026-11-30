@@ -71,6 +71,7 @@ where
     tokio::pin!(write);
     let result = if let Some(control) = control {
         tokio::select! {
+            biased;
             result = &mut write => Some(result),
             _ = wait_for_client_reset(control) => None,
         }

@@ -3,9 +3,11 @@ use std::io;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use super::buffer::BodyBuffer;
+use crate::http::buffer_pool::PooledBuffer;
 use crate::http::{Header, ReadRate, invalid_data, is_token_byte};
 
 const READ_CHUNK_SIZE: usize = 16 * 1024;
+const DIRECT_MEMORY_READ_LIMIT: u64 = 64 * 1024;
 
 pub(super) async fn read_content_length_body<R: AsyncReadExt + Unpin>(
     reader: &mut R,
@@ -13,10 +15,19 @@ pub(super) async fn read_content_length_body<R: AsyncReadExt + Unpin>(
     body: &mut BodyBuffer,
     mut rate: Option<&mut ReadRate>,
 ) -> io::Result<()> {
+    if length == 0 {
+        return Ok(());
+    }
+    if rate.is_none()
+        && length <= DIRECT_MEMORY_READ_LIMIT
+        && body.can_read_direct_into_memory(length)
+    {
+        return body.read_exact_into_memory(reader, length as usize).await;
+    }
     let mut remaining = length;
-    let mut buffer = [0_u8; READ_CHUNK_SIZE];
+    let mut buffer = PooledBuffer::acquire(READ_CHUNK_SIZE);
     while remaining > 0 {
-        let chunk_len = remaining.min(buffer.len() as u64) as usize;
+        let chunk_len = remaining.min(READ_CHUNK_SIZE as u64) as usize;
         reader.read_exact(&mut buffer[..chunk_len]).await?;
         body.append(&buffer[..chunk_len]).await?;
         if let Some(rate) = rate.as_deref_mut() {
@@ -32,9 +43,9 @@ pub(super) async fn read_to_end_body<R: AsyncReadExt + Unpin>(
     body: &mut BodyBuffer,
     mut rate: Option<&mut ReadRate>,
 ) -> io::Result<()> {
-    let mut buffer = [0_u8; READ_CHUNK_SIZE];
+    let mut buffer = PooledBuffer::acquire(READ_CHUNK_SIZE);
     loop {
-        let read = reader.read(&mut buffer).await?;
+        let read = reader.read(&mut buffer[..READ_CHUNK_SIZE]).await?;
         if read == 0 {
             return Ok(());
         }
@@ -50,8 +61,10 @@ pub(super) async fn read_chunked_body<R: AsyncBufReadExt + Unpin>(
     body: &mut BodyBuffer,
     mut rate: Option<&mut ReadRate>,
 ) -> io::Result<Vec<Header>> {
+    let mut line = String::new();
+    let mut buffer: Option<PooledBuffer> = None;
     loop {
-        let mut line = String::new();
+        line.clear();
         if reader.read_line(&mut line).await? == 0 {
             return Err(invalid_data("unexpected end of chunked body"));
         }
@@ -67,9 +80,9 @@ pub(super) async fn read_chunked_body<R: AsyncBufReadExt + Unpin>(
         }
 
         let mut remaining = size;
-        let mut buffer = [0_u8; READ_CHUNK_SIZE];
+        let buffer = buffer.get_or_insert_with(|| PooledBuffer::acquire(READ_CHUNK_SIZE));
         while remaining > 0 {
-            let chunk_len = remaining.min(buffer.len() as u64) as usize;
+            let chunk_len = remaining.min(READ_CHUNK_SIZE as u64) as usize;
             reader.read_exact(&mut buffer[..chunk_len]).await?;
             body.append(&buffer[..chunk_len]).await?;
             if let Some(rate) = rate.as_deref_mut() {

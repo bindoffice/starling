@@ -246,8 +246,8 @@ fn upstream_cache_validity_parts(
     }
 
     let raw_headers = control
-        .map(|control| control.headers.as_slice())
-        .unwrap_or(headers);
+        .and_then(|control| control.headers.as_deref())
+        .map_or(headers, Vec::as_slice);
     let cache_headers = control::response_cache_headers(
         headers,
         raw_headers,

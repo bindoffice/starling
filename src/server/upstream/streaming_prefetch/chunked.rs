@@ -102,6 +102,7 @@ pub(in crate::server) fn spawn_prefetched_chunked_stream(
         created,
         idle_since,
         requests,
+        ..
     } = connection;
     spawn_buffered_stream(buffer_options, None, true, move |sender| async move {
         let mut reader = reader;

@@ -113,7 +113,7 @@ async fn store_response_body(
 
     let mut variables = variables.clone();
     variables.upstream_status = status.to_string();
-    variables.upstream_headers = headers.to_vec();
+    variables.upstream_headers = Some(Arc::new(headers.to_vec()));
     let Some(path) = store_path(env, location, context, store, &variables) else {
         return Ok(None);
     };
@@ -161,7 +161,7 @@ fn attach_stream_response(
     let expected_length = content_length(headers).or_else(|| body.content_length());
     let mut variables = variables.clone();
     variables.upstream_status = status.to_string();
-    variables.upstream_headers = headers.to_vec();
+    variables.upstream_headers = Some(Arc::new(headers.to_vec()));
     let Some(path) = store_path(env, location, context, store, &variables) else {
         return Ok(false);
     };

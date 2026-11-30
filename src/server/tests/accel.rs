@@ -49,7 +49,7 @@ fn ignored_accel_headers_do_not_change_response_behavior() {
     assert!(control.redirect.is_none());
     assert!(control.limit_rate.is_none());
     assert!(control.charset.is_none());
-    assert_eq!(control.headers.len(), response.headers.len());
+    assert_eq!(response.upstream_headers().len(), response.headers.len());
     assert_eq!(response.header("X-Accel-Limit-Rate"), Some("1"));
     assert_eq!(response.header("X-Accel-Charset"), Some("utf-8"));
     assert_eq!(response.header("X-Accel-Redirect"), Some("/internal"));

@@ -43,6 +43,8 @@ impl WorkerPool {
             worker_layout
         };
         let workers = worker_layout.len();
+        state.upstream_keepalive.set_worker_slots(&worker_layout);
+        state.register_shard_reloads(workers);
         let blocking_threads = (blocking_thread_limit / workers).max(1);
         let mut specs: Vec<WorkerSpec> = (0..workers)
             .map(|id| {
@@ -488,8 +490,32 @@ struct PreparedWorker {
 async fn worker_main(
     worker: PreparedWorker,
     state: SharedState,
-    mut shutdown: watch::Receiver<ShutdownMode>,
+    mut global_shutdown: watch::Receiver<ShutdownMode>,
 ) {
+    // Isolate per-shard shutdown watch contention so connections across worker
+    // runtimes never contend on a single process-wide watch Notify mutex.
+    let initial_mode = *global_shutdown.borrow_and_update();
+    let (local_shutdown_tx, shutdown) = watch::channel(initial_mode);
+    let relay = tokio::spawn(async move {
+        if initial_mode.requested() {
+            return;
+        }
+        loop {
+            match global_shutdown.changed().await {
+                Ok(()) => {
+                    let mode = *global_shutdown.borrow_and_update();
+                    let _ = local_shutdown_tx.send(mode);
+                    if mode.requested() {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let _ = local_shutdown_tx.send(ShutdownMode::Fast);
+                    break;
+                }
+            }
+        }
+    });
     let mut tasks = JoinSet::new();
     for (listener, group) in worker.http_tcp {
         tasks.spawn(accept_loop(
@@ -565,7 +591,9 @@ async fn worker_main(
             );
         }
     }
+    let mut shutdown = shutdown;
     let _ = wait_for_shutdown(&mut shutdown).await;
+    relay.abort();
 }
 
 struct ExitNotice {

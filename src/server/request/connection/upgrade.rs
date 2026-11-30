@@ -13,9 +13,9 @@ pub(super) enum UpgradeOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn handle_proxy_upgrade<S, W>(
-    body_task: &mut Option<Http1BodyTask<S>>,
-    reader: &mut Option<BufReader<tokio::io::ReadHalf<S>>>,
+pub(super) async fn handle_proxy_upgrade<R, W>(
+    body_task: &mut Option<Http1BodyTask<R>>,
+    reader: &mut Option<BufReader<R>>,
     write_half: &mut W,
     outcome: &mut DispatchOutcome,
     proxy_upgrade: ProxyUpgrade,
@@ -24,7 +24,7 @@ pub(super) async fn handle_proxy_upgrade<S, W>(
     request_logger: &Logger,
     remote: &ListenAddress,
 ) where
-    S: AsyncRead + Send + Unpin + 'static,
+    R: AsyncRead + Send + Unpin + 'static,
     W: AsyncWrite + Unpin,
 {
     if let Some(task) = body_task.take() {
@@ -85,8 +85,8 @@ pub(super) async fn handle_proxy_upgrade<S, W>(
     }
 }
 
-pub(super) async fn serve_proxy_upgrade<S, W>(
-    reader: BufReader<tokio::io::ReadHalf<S>>,
+pub(super) async fn serve_proxy_upgrade<R, W>(
+    reader: BufReader<R>,
     write_half: &mut W,
     outcome: &mut DispatchOutcome,
     upgrade: ProxyUpgrade,
@@ -94,7 +94,7 @@ pub(super) async fn serve_proxy_upgrade<S, W>(
     control: Option<&ClientSocketControl>,
 ) -> UpgradeOutcome
 where
-    S: AsyncRead + Send + Unpin,
+    R: AsyncRead + Send + Unpin,
     W: AsyncWrite + Unpin,
 {
     let mut scratch = Vec::with_capacity(512);

@@ -81,9 +81,10 @@ pub(super) enum KeepalivePhase {
     Failed(io::Error),
 }
 
-pub(super) async fn wait_for_keepalive_input<R>(
+pub(super) async fn wait_for_keepalive_input_with_sleep<R>(
     reader: &mut R,
     timeout: Duration,
+    sleep_slot: &mut Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
 ) -> io::Result<KeepaliveWait>
 where
     R: AsyncBufRead + Unpin,
@@ -91,42 +92,62 @@ where
     if timeout == Duration::ZERO {
         return Ok(KeepaliveWait::TimedOut);
     }
-    match tokio::time::timeout(timeout, reader.fill_buf()).await {
-        Ok(Ok([])) => Ok(KeepaliveWait::Closed),
-        Ok(Ok(_)) => Ok(KeepaliveWait::Data),
-        Ok(Err(err)) => Err(err),
-        Err(_) => Ok(KeepaliveWait::TimedOut),
-    }
-}
-
-pub(super) async fn wait_for_keepalive_input_or_shutdown<R>(
-    reader: &mut R,
-    timeout: Duration,
-    shutdown: &mut Option<watch::Receiver<ShutdownMode>>,
-) -> KeepaliveWaitOrShutdown
-where
-    R: AsyncBufRead + Unpin,
-{
-    let Some(shutdown) = shutdown.as_mut() else {
-        return KeepaliveWaitOrShutdown::Input(wait_for_keepalive_input(reader, timeout).await);
-    };
-    tokio::select! {
-        result = wait_for_keepalive_input(reader, timeout) => {
-            KeepaliveWaitOrShutdown::Input(result)
+    let fill = reader.fill_buf();
+    let mut fill = std::pin::pin!(fill);
+    let mut armed = false;
+    std::future::poll_fn(|cx| {
+        if let std::task::Poll::Ready(result) = fill.as_mut().poll(cx) {
+            return std::task::Poll::Ready(match result {
+                Ok([]) => Ok(KeepaliveWait::Closed),
+                Ok(_) => Ok(KeepaliveWait::Data),
+                Err(err) => Err(err),
+            });
         }
-        _ = wait_for_shutdown(shutdown) => KeepaliveWaitOrShutdown::Shutdown,
-    }
+        let sleep = match sleep_slot.as_mut() {
+            Some(sleep) => {
+                if !armed {
+                    sleep.as_mut().reset(tokio::time::Instant::now() + timeout);
+                    armed = true;
+                }
+                sleep
+            }
+            None => {
+                armed = true;
+                sleep_slot.insert(Box::pin(tokio::time::sleep(timeout)))
+            }
+        };
+        if std::future::Future::poll(sleep.as_mut(), cx).is_ready() {
+            return std::task::Poll::Ready(Ok(KeepaliveWait::TimedOut));
+        }
+        std::task::Poll::Pending
+    })
+    .await
 }
 
-pub(super) async fn wait_for_keepalive_phase<R>(
+pub(super) async fn wait_for_keepalive_phase_with_sleep<R>(
     reader: &mut R,
     timeout: Duration,
     shutdown: &mut Option<watch::Receiver<ShutdownMode>>,
+    sleep_slot: &mut Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
 ) -> KeepalivePhase
 where
     R: AsyncBufRead + Unpin,
 {
-    match wait_for_keepalive_input_or_shutdown(reader, timeout, shutdown).await {
+    let outcome = match shutdown.as_mut() {
+        None => KeepaliveWaitOrShutdown::Input(
+            wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot).await,
+        ),
+        Some(shutdown) => {
+            tokio::select! {
+                biased;
+                result = wait_for_keepalive_input_with_sleep(reader, timeout, sleep_slot) => {
+                    KeepaliveWaitOrShutdown::Input(result)
+                }
+                _ = wait_for_shutdown(shutdown) => KeepaliveWaitOrShutdown::Shutdown,
+            }
+        }
+    };
+    match outcome {
         KeepaliveWaitOrShutdown::Input(Ok(KeepaliveWait::Data)) => KeepalivePhase::Data,
         KeepaliveWaitOrShutdown::Input(Ok(KeepaliveWait::Closed)) => KeepalivePhase::Closed,
         KeepaliveWaitOrShutdown::Input(Ok(KeepaliveWait::TimedOut)) => KeepalivePhase::TimedOut,

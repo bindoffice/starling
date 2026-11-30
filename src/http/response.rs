@@ -43,8 +43,8 @@ pub struct UpstreamControl {
     pub buffering: Option<AccelBuffering>,
     pub charset: Option<String>,
     pub early_hints: Vec<Vec<Header>>,
-    pub headers: Vec<Header>,
-    pub trailers: Vec<Header>,
+    pub headers: Option<Arc<Vec<Header>>>,
+    pub trailers: Option<Arc<Vec<Header>>>,
 }
 
 impl UpstreamControl {
@@ -54,8 +54,14 @@ impl UpstreamControl {
             && self.buffering.is_none()
             && self.charset.is_none()
             && self.early_hints.is_empty()
-            && self.headers.is_empty()
-            && self.trailers.is_empty()
+            && self
+                .headers
+                .as_ref()
+                .is_none_or(|headers| headers.is_empty())
+            && self
+                .trailers
+                .as_ref()
+                .is_none_or(|trailers| trailers.is_empty())
     }
 }
 
@@ -208,10 +214,18 @@ impl Response {
         if control.charset.is_none() {
             control.charset = source.charset.clone();
         }
-        if control.headers.is_empty() {
+        if control
+            .headers
+            .as_ref()
+            .is_none_or(|headers| headers.is_empty())
+        {
             control.headers = source.headers.clone();
         }
-        if control.trailers.is_empty() {
+        if control
+            .trailers
+            .as_ref()
+            .is_none_or(|trailers| trailers.is_empty())
+        {
             control.trailers = source.trailers.clone();
         }
     }
@@ -245,14 +259,24 @@ impl Response {
 
     pub fn upstream_headers(&self) -> &[Header] {
         self.upstream_control()
-            .map(|control| control.headers.as_slice())
-            .unwrap_or_default()
+            .and_then(|control| control.headers.as_deref())
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn upstream_trailers(&self) -> &[Header] {
         self.upstream_control()
-            .map(|control| control.trailers.as_slice())
-            .unwrap_or_default()
+            .and_then(|control| control.trailers.as_deref())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn upstream_headers_arc(&self) -> Option<Arc<Vec<Header>>> {
+        self.upstream_control()
+            .and_then(|control| control.headers.clone())
+    }
+
+    pub fn upstream_trailers_arc(&self) -> Option<Arc<Vec<Header>>> {
+        self.upstream_control()
+            .and_then(|control| control.trailers.clone())
     }
 
     pub fn set_content_length(&mut self) {

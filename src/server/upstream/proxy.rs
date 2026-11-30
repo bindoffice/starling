@@ -166,7 +166,7 @@ pub(in crate::server) async fn proxy_request(
             .is_some_and(|plan| cache_store_allowed && !plan.bypass && plan.would_store_now());
     let streaming_allowed =
         !variables.proxy_cache_background && !cache_head_conversion && !strip_cache_headers;
-    let targets = resolve_proxy_targets(proxy, http, variables, request_peer(request)).await;
+    let targets = resolve_proxy_targets(proxy, http, variables, None).await;
     let mut last_failure = ProxyFailure::Failure;
     let mut next = NextUpstreamState::new(&context.proxy_next_upstream);
     let mut targets = targets.into_iter();

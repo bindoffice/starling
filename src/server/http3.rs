@@ -16,7 +16,7 @@ pub(in crate::server) use config::{
 };
 pub(in crate::server) use control::{Http3Control, http3_control_loop};
 use request::{request_from_h3_parts, request_may_have_body};
-use send::send_h3_response;
+use send::{send_h3_response, send_h3_response_prepared};
 
 type H3RequestStream = h3::server::RequestStream<BidiStream<Bytes>, Bytes>;
 type H3SendStream = h3::server::RequestStream<SendStream<Bytes>, Bytes>;
@@ -143,7 +143,7 @@ async fn handle_http3_connection(
             })
             .unwrap_or(64 * 1024)
     };
-    addresses.tls = Some(tls);
+    addresses.tls = Some(Arc::new(tls));
 
     let mut builder = h3::server::builder();
     builder.max_field_section_size(max_field_section_size);
@@ -162,6 +162,14 @@ async fn handle_http3_connection(
     let in_flight = Arc::new(AtomicU64::new(0));
 
     loop {
+        while let Some(joined) = requests.try_join_next() {
+            if let Err(err) = joined {
+                state.logger.log(
+                    LogLevel::Error,
+                    format!("HTTP/3 request task failed: {err}"),
+                );
+            }
+        }
         let mode = if shutdown.has_changed().unwrap_or(false) {
             Some(*shutdown.borrow_and_update())
         } else {
@@ -177,14 +185,7 @@ async fn handle_http3_connection(
         }
 
         tokio::select! {
-            joined = requests.join_next(), if !requests.is_empty() => {
-                if let Some(Err(err)) = joined {
-                    state.logger.log(
-                        LogLevel::Error,
-                        format!("HTTP/3 request task failed: {err}"),
-                    );
-                }
-            }
+            biased;
             accepted = h3_connection.accept() => {
                 let resolver = match accepted {
                     Ok(Some(resolver)) => resolver,
@@ -197,7 +198,7 @@ async fn handle_http3_connection(
                         break;
                     }
                 };
-                state.stats.requests.fetch_add(1, Ordering::Relaxed);
+                state.stats.inc_requests();
                 served_requests = served_requests.saturating_add(1);
                 if in_flight.fetch_add(1, Ordering::Relaxed) == 0
                     && let Ok(mut guard) = connection_stats.lock()
@@ -238,6 +239,14 @@ async fn handle_http3_connection(
                         guard.set_waiting();
                     }
                 });
+            }
+            joined = requests.join_next(), if !requests.is_empty() => {
+                if let Some(Err(err)) = joined {
+                    state.logger.log(
+                        LogLevel::Error,
+                        format!("HTTP/3 request task failed: {err}"),
+                    );
+                }
             }
             changed = shutdown.changed() => {
                 let mode = if changed.is_err() {
@@ -407,11 +416,12 @@ async fn handle_http3_request(
     let deferred_access_log = outcome.deferred_access_log;
     let result = timeout_io(
         send_timeout,
-        send_h3_response(
+        send_h3_response_prepared(
             &mut respond,
             outcome.response,
             &request.method,
             outcome.server_tokens,
+            outcome.response_prepared,
         ),
     )
     .await;

@@ -202,10 +202,10 @@ pub(in crate::server) fn variable_value(
             .get("uid_reset")
             .cloned()
             .unwrap_or_default(),
-        "connections_active" => variables.stats.active.load(Ordering::Relaxed).to_string(),
-        "connections_reading" => variables.stats.reading.load(Ordering::Relaxed).to_string(),
-        "connections_writing" => variables.stats.writing.load(Ordering::Relaxed).to_string(),
-        "connections_waiting" => variables.stats.waiting.load(Ordering::Relaxed).to_string(),
+        "connections_active" => variables.stats.active().to_string(),
+        "connections_reading" => variables.stats.reading().to_string(),
+        "connections_writing" => variables.stats.writing().to_string(),
+        "connections_waiting" => variables.stats.waiting().to_string(),
         "document_root" | "realpath_root" => variables.document_root.display().to_string(),
         "request_filename" => variables.request_filename.display().to_string(),
         "proxy_host" => variables.proxy_host.clone(),
@@ -260,15 +260,28 @@ pub(in crate::server) fn variable_value(
                 header_name.eq_ignore_ascii_case("cookie"),
             )
         }
-        name if name.starts_with("upstream_http_") => {
-            response_header_value(&variables.upstream_headers, &name["upstream_http_".len()..])
-        }
+        name if name.starts_with("upstream_http_") => response_header_value(
+            variables
+                .upstream_headers
+                .as_deref()
+                .map_or(&[], Vec::as_slice),
+            &name["upstream_http_".len()..],
+        ),
         name if name.starts_with("upstream_cookie_") => {
             let cookie_name = &name["upstream_cookie_".len()..];
-            upstream_cookie_value(&variables.upstream_headers, cookie_name)
+            upstream_cookie_value(
+                variables
+                    .upstream_headers
+                    .as_deref()
+                    .map_or(&[], Vec::as_slice),
+                cookie_name,
+            )
         }
         name if name.starts_with("upstream_trailer_") => response_header_value(
-            &variables.upstream_trailers,
+            variables
+                .upstream_trailers
+                .as_deref()
+                .map_or(&[], Vec::as_slice),
             &name["upstream_trailer_".len()..],
         ),
         "sent_http_connection" => variables.sent_connection.clone(),
@@ -382,11 +395,19 @@ fn log_variable_missing(name: &str, variables: &Variables) -> bool {
     if name == "limit_conn_status" {
         return variables.limit_conn_status.is_empty();
     }
+    let upstream_headers = variables
+        .upstream_headers
+        .as_deref()
+        .map_or(&[][..], Vec::as_slice);
+    let upstream_trailers = variables
+        .upstream_trailers
+        .as_deref()
+        .map_or(&[][..], Vec::as_slice);
     for (prefix, headers) in [
         ("sent_http_", variables.sent_headers.as_slice()),
         ("sent_trailer_", variables.sent_trailers.as_slice()),
-        ("upstream_http_", variables.upstream_headers.as_slice()),
-        ("upstream_trailer_", variables.upstream_trailers.as_slice()),
+        ("upstream_http_", upstream_headers),
+        ("upstream_trailer_", upstream_trailers),
     ] {
         if let Some(header_name) = name.strip_prefix(prefix) {
             return !has_response_header(headers, &header_name.replace('_', "-"));
@@ -400,8 +421,7 @@ fn log_variable_missing(name: &str, variables: &Variables) -> bool {
             .any(|header| cookie_value_from_header(&header.value, cookie_name).is_some());
     }
     if let Some(cookie_name) = name.strip_prefix("upstream_cookie_") {
-        return !variables
-            .upstream_headers
+        return !upstream_headers
             .iter()
             .filter(|header| header.name.eq_ignore_ascii_case("set-cookie"))
             .any(|header| cookie_value_from_header(&header.value, cookie_name).is_some());

@@ -127,7 +127,7 @@ pub(in crate::server) fn build_listener_groups(config: &RuntimeConfig) -> Vec<Li
         .map(|(address, group)| ListenerGroup {
             address,
             default_server_id: group.default_server_id.unwrap_or(group.server_ids[0]),
-            server_ids: group.server_ids,
+            server_ids: group.server_ids.into(),
             ssl: group.ssl || group.quic,
             http2: group.http2,
             http3: group.http3,

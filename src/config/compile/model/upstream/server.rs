@@ -3,14 +3,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::types::{
-    LeastTimeConfig, LeastTimeMode, UpstreamAttemptTiming, UpstreamHealth, UpstreamServer,
+    LeastTimeConfig, LeastTimeMode, UpstreamAttemptTiming, UpstreamHealthState, UpstreamServer,
     UpstreamTiming,
 };
 
 #[derive(Debug)]
 pub struct UpstreamPeerGuard {
     pub(in crate::config::compile) active: Arc<AtomicUsize>,
-    pub(in crate::config::compile) health: Option<Arc<Mutex<UpstreamHealth>>>,
+    pub(in crate::config::compile) health: Option<Arc<UpstreamHealthState>>,
     pub(in crate::config::compile) timing: Option<Arc<Mutex<UpstreamTiming>>>,
     pub(in crate::config::compile) failed: bool,
 }
@@ -18,14 +18,21 @@ pub struct UpstreamPeerGuard {
 impl Drop for UpstreamPeerGuard {
     fn drop(&mut self) {
         if let Some(health) = &self.health {
-            let mut health = health
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.failed {
-                health.failures = health.failures.saturating_add(1);
-                health.checked = Some(Instant::now());
-            } else {
-                health.failures = 0;
+                let mut inner = health
+                    .inner
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                inner.failures = inner.failures.saturating_add(1);
+                inner.checked = Some(Instant::now());
+                health.failures.store(inner.failures, Ordering::Relaxed);
+            } else if health.failures.load(Ordering::Relaxed) != 0 {
+                let mut inner = health
+                    .inner
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                inner.failures = 0;
+                health.failures.store(0, Ordering::Relaxed);
             }
         }
         if let Some(timing) = &self.timing {
@@ -113,8 +120,12 @@ impl UpstreamServer {
         if self.max_fails == 0 {
             return true;
         }
+        if self.health.failures.load(Ordering::Relaxed) < self.max_fails {
+            return true;
+        }
         let health = self
             .health
+            .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         health.failures < self.max_fails

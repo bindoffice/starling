@@ -19,12 +19,12 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
     control: Option<ClientSocketControl>,
     mut shutdown: Option<watch::Receiver<ShutdownMode>>,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     let remote = connection.remote.clone();
-    let (read_half, mut write_half) = tokio::io::split(stream);
+    let (read_half, mut write_half) = stream.split_io();
     let mut reader = Some(BufReader::new(read_half));
-    let mut body_task: Option<Http1BodyTask<S>> = None;
+    let mut body_task: Option<Http1BodyTask<S::Read>> = None;
     let mut connection_stats = state.stats.connection_started();
     let mut served_requests = 0_u64;
     let mut timed_out = false;
@@ -33,60 +33,104 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
     let connection_started = Instant::now();
     let mut head_parse_buffers = RequestHeadParseBuffers::default();
     let mut response_head_scratch = Vec::with_capacity(512);
+    let mut keepalive_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+    let mut header_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let client_abort = ClientAbortState::with_socket(control.clone());
     let shutdown_enabled = shutdown.is_some();
+    let mut cached_shutdown = shutdown
+        .as_mut()
+        .map(|rx| *rx.borrow_and_update())
+        .unwrap_or(ShutdownMode::Running);
     'connection: loop {
-        if shutdown_requested(&shutdown) {
+        if let Some(rx) = shutdown.as_mut()
+            && rx.has_changed().unwrap_or(true)
+        {
+            cached_shutdown = *rx.borrow_and_update();
+        }
+        if cached_shutdown.requested() {
             break;
         }
         let pipelined = reader
             .as_ref()
             .is_some_and(|reader| !reader.buffer().is_empty());
         if let Some(policy) = keepalive_policy.take() {
-            connection_stats.set_idle();
-            match wait_for_keepalive_phase(
-                reader.as_mut().expect("HTTP/1 reader available"),
-                policy.initial_idle_timeout(),
-                &mut shutdown,
-            )
-            .await
-            {
-                KeepalivePhase::Data => {}
-                KeepalivePhase::Closed | KeepalivePhase::Shutdown => break,
-                KeepalivePhase::TimedOut => {
-                    if !policy.becomes_reusable() {
+            let initial_timeout = policy.initial_idle_timeout();
+            if initial_timeout == Duration::ZERO {
+                if !policy.becomes_reusable() {
+                    timed_out = true;
+                    break;
+                }
+                connection_stats.set_waiting();
+                match wait_for_keepalive_phase_with_sleep(
+                    reader.as_mut().expect("HTTP/1 reader available"),
+                    policy.remaining_idle_timeout(),
+                    &mut shutdown,
+                    &mut keepalive_sleep,
+                )
+                .await
+                {
+                    KeepalivePhase::Data => {}
+                    KeepalivePhase::Closed | KeepalivePhase::Shutdown => break,
+                    KeepalivePhase::TimedOut => {
                         timed_out = true;
                         break;
                     }
-                    connection_stats.set_waiting();
-                    match wait_for_keepalive_phase(
-                        reader.as_mut().expect("HTTP/1 reader available"),
-                        policy.remaining_idle_timeout(),
-                        &mut shutdown,
-                    )
-                    .await
-                    {
-                        KeepalivePhase::Data => {}
-                        KeepalivePhase::Closed | KeepalivePhase::Shutdown => break,
-                        KeepalivePhase::TimedOut => {
+                    KeepalivePhase::Failed(err) => {
+                        state.logger.log(
+                            LogLevel::Info,
+                            format!("client keepalive read from {remote} failed: {err}"),
+                        );
+                        break;
+                    }
+                }
+            } else {
+                connection_stats.set_idle();
+                match wait_for_keepalive_phase_with_sleep(
+                    reader.as_mut().expect("HTTP/1 reader available"),
+                    initial_timeout,
+                    &mut shutdown,
+                    &mut keepalive_sleep,
+                )
+                .await
+                {
+                    KeepalivePhase::Data => {}
+                    KeepalivePhase::Closed | KeepalivePhase::Shutdown => break,
+                    KeepalivePhase::TimedOut => {
+                        if !policy.becomes_reusable() {
                             timed_out = true;
                             break;
                         }
-                        KeepalivePhase::Failed(err) => {
-                            state.logger.log(
-                                LogLevel::Info,
-                                format!("client keepalive read from {remote} failed: {err}"),
-                            );
-                            break;
+                        connection_stats.set_waiting();
+                        match wait_for_keepalive_phase_with_sleep(
+                            reader.as_mut().expect("HTTP/1 reader available"),
+                            policy.remaining_idle_timeout(),
+                            &mut shutdown,
+                            &mut keepalive_sleep,
+                        )
+                        .await
+                        {
+                            KeepalivePhase::Data => {}
+                            KeepalivePhase::Closed | KeepalivePhase::Shutdown => break,
+                            KeepalivePhase::TimedOut => {
+                                timed_out = true;
+                                break;
+                            }
+                            KeepalivePhase::Failed(err) => {
+                                state.logger.log(
+                                    LogLevel::Info,
+                                    format!("client keepalive read from {remote} failed: {err}"),
+                                );
+                                break;
+                            }
                         }
                     }
-                }
-                KeepalivePhase::Failed(err) => {
-                    state.logger.log(
-                        LogLevel::Info,
-                        format!("client keepalive read from {remote} failed: {err}"),
-                    );
-                    break;
+                    KeepalivePhase::Failed(err) => {
+                        state.logger.log(
+                            LogLevel::Info,
+                            format!("client keepalive read from {remote} failed: {err}"),
+                        );
+                        break;
+                    }
                 }
             }
         }
@@ -111,20 +155,25 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             .unwrap_or_default();
         connection_stats.set_reading();
         let head = {
-            let mut timed_reader = TimedReader::new(
+            let mut timed_reader = TimedReader::with_sleep(
                 reader.as_mut().expect("HTTP/1 reader available"),
                 header_timeout,
+                header_sleep.take(),
             );
             let head = read_request_head_with_limits_and_buffers(
                 &mut timed_reader,
                 header_limits,
                 &mut head_parse_buffers,
             );
-            tokio::select! {
-                head = head => head,
-                _ = wait_for_optional_shutdown(&mut shutdown), if shutdown_enabled => {
-                    break 'connection;
-                }
+            let result = tokio::select! {
+                biased;
+                head = head => Some(head),
+                _ = wait_for_optional_shutdown(&mut shutdown), if shutdown_enabled => None,
+            };
+            header_sleep = timed_reader.into_sleep();
+            match result {
+                Some(head) => head,
+                None => break 'connection,
             }
         };
         let mut head = match head {
@@ -160,7 +209,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 break;
             }
         };
-        state.stats.requests.fetch_add(1, Ordering::Relaxed);
+        state.stats.inc_requests();
         served_requests = served_requests.saturating_add(1);
         connection_stats.set_writing();
         let request_host = head.host_without_port().into_owned();
@@ -233,7 +282,14 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             }
         }
         let invalid_host = head.invalid_host;
-        body_task = request_body::spawn_http1_body(&mut reader, &head, invalid_host, body_timeout);
+        client_abort.reset_for_request();
+        body_task = request_body::spawn_http1_body(
+            &mut reader,
+            &head,
+            invalid_host,
+            body_timeout,
+            client_abort.clone(),
+        );
         let body_stream = body_task.as_ref().map(Http1BodyTask::stream);
         let request_length = head.request_length;
         let mut request = Request {
@@ -248,7 +304,6 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             keep_alive: head.keep_alive,
         };
 
-        client_abort.reset_for_request();
         let (action, client_closed_during_dispatch) = {
             let dispatch = dispatch_http_request(
                 snapshot,
@@ -275,7 +330,32 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 DispatchWait::Completed {
                     output,
                     client_closed,
-                } => (output, client_closed),
+                } => {
+                    let check_close = client_abort.upstream_active()
+                        && !client_abort.preserve()
+                        && (body_task.is_some()
+                            || matches!(
+                                &output,
+                                Some(DispatchAction::Response(outcome))
+                                    if outcome.response.status >= 400
+                            ));
+                    if check_close
+                        && control
+                            .as_ref()
+                            .is_some_and(ClientSocketControl::close_detected)
+                    {
+                        client_abort.release_connection_limit();
+                        state.logger.log(
+                            LogLevel::Info,
+                            format!(
+                                "client {remote} closed while waiting for upstream; \
+                                 cancelling the upstream request"
+                            ),
+                        );
+                        break 'connection;
+                    }
+                    (output, client_closed)
+                }
                 DispatchWait::Cancelled => {
                     state.logger.log(
                         LogLevel::Info,
@@ -284,7 +364,6 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                              cancelling the upstream request"
                         ),
                     );
-                    close_http1_body(&mut body_task).await;
                     break 'connection;
                 }
             }
@@ -390,7 +469,12 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             break;
         }
         close_config = outcome.close;
-        let keep_alive = outcome.keep_alive && !shutdown_requested(&shutdown);
+        if let Some(rx) = shutdown.as_mut()
+            && rx.has_changed().unwrap_or(true)
+        {
+            cached_shutdown = *rx.borrow_and_update();
+        }
+        let keep_alive = outcome.keep_alive && !cached_shutdown.requested();
         if !keep_alive {
             if outcome.keep_alive {
                 outcome.response_prepared = false;

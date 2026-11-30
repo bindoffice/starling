@@ -15,6 +15,77 @@ impl<S> PrefixedStream<S> {
             inner,
         }
     }
+
+    pub(in crate::server) fn into_parts(self) -> (S, Vec<u8>, usize) {
+        (self.inner, self.prefix, self.position)
+    }
+
+    pub(in crate::server) fn from_parts(inner: S, prefix: Vec<u8>, position: usize) -> Self {
+        Self {
+            prefix,
+            position,
+            inner,
+        }
+    }
+}
+
+pub(in crate::server) trait SplitIo:
+    AsyncRead + AsyncWrite + Send + Unpin + 'static
+{
+    type Read: AsyncRead + Send + Unpin + 'static;
+    type Write: AsyncWrite + Send + Unpin + 'static;
+
+    fn split_io(self) -> (Self::Read, Self::Write);
+}
+
+impl SplitIo for TcpStream {
+    type Read = tokio::net::tcp::OwnedReadHalf;
+    type Write = tokio::net::tcp::OwnedWriteHalf;
+
+    fn split_io(self) -> (Self::Read, Self::Write) {
+        self.into_split()
+    }
+}
+
+#[cfg(unix)]
+impl SplitIo for tokio::net::UnixStream {
+    type Read = tokio::net::unix::OwnedReadHalf;
+    type Write = tokio::net::unix::OwnedWriteHalf;
+
+    fn split_io(self) -> (Self::Read, Self::Write) {
+        self.into_split()
+    }
+}
+
+impl<S: SplitIo> SplitIo for PrefixedStream<S> {
+    type Read = PrefixedStream<S::Read>;
+    type Write = S::Write;
+
+    fn split_io(self) -> (Self::Read, Self::Write) {
+        let (inner, prefix, position) = self.into_parts();
+        let (read, write) = inner.split_io();
+        (PrefixedStream::from_parts(read, prefix, position), write)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Send + Unpin + 'static> SplitIo
+    for tokio_rustls::server::TlsStream<S>
+{
+    type Read = tokio::io::ReadHalf<Self>;
+    type Write = tokio::io::WriteHalf<Self>;
+
+    fn split_io(self) -> (Self::Read, Self::Write) {
+        tokio::io::split(self)
+    }
+}
+
+impl SplitIo for tokio::io::DuplexStream {
+    type Read = tokio::io::ReadHalf<Self>;
+    type Write = tokio::io::WriteHalf<Self>;
+
+    fn split_io(self) -> (Self::Read, Self::Write) {
+        tokio::io::split(self)
+    }
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for PrefixedStream<S> {

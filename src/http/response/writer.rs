@@ -110,6 +110,9 @@ pub(crate) fn prepare_response_for_write(
         response.remove_header("Content-Length");
         response.set_header_static("Transfer-Encoding", "chunked");
     }
+    if options.request_version == "HTTP/2.0" || options.request_version == "HTTP/3.0" {
+        return false;
+    }
     if response.status == 101 {
         response.remove_header("Content-Length");
         response.remove_header("Transfer-Encoding");

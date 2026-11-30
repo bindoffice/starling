@@ -180,7 +180,7 @@ pub(in crate::server) async fn handle_http_connection<S>(
     group: ListenerGroup,
     state: SharedState,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     handle_http_connection_with_reset(stream, connection, group, state, None, None).await;
 }
@@ -194,7 +194,7 @@ pub(in crate::server) async fn handle_http_connection_with_reset<S>(
     reset_target: Option<TimeoutReset>,
     control: Option<ClientSocketControl>,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     handle_http_connection_with_shutdown(
         stream,
@@ -217,7 +217,7 @@ pub(in crate::server) async fn handle_http_connection_with_shutdown<S>(
     control: Option<ClientSocketControl>,
     mut shutdown: Option<watch::Receiver<ShutdownMode>>,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     if group.proxy_protocol {
         let transport_remote = connection.remote.clone();
@@ -395,7 +395,7 @@ async fn handle_tls_stream_with_reset<S>(
 ) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
-    connection.tls = Some(tls_connection_info(stream.get_ref().1));
+    connection.tls = Some(Arc::new(tls_connection_info(stream.get_ref().1)));
     let negotiated_http2 =
         group.http2 && stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
     if negotiated_http2 {

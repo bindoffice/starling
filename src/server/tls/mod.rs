@@ -240,7 +240,7 @@ pub(super) fn build_tls_config(
     )?);
     let mut exact = HashMap::new();
     let mut wildcard = Vec::new();
-    for server_id in &group.server_ids {
+    for server_id in group.server_ids.iter() {
         let server = &http.servers[*server_id];
         let server_config = if *server_id == group.default_server_id {
             default.clone()
@@ -377,8 +377,8 @@ pub(super) fn tls_crypto_provider(
 
     let mut provider = tokio_rustls::rustls::crypto::ring::default_provider();
     provider.cipher_suites = vec![
-        TLS13_AES_256_GCM_SHA384,
         TLS13_AES_128_GCM_SHA256,
+        TLS13_AES_256_GCM_SHA384,
         TLS13_CHACHA20_POLY1305_SHA256,
     ];
     provider

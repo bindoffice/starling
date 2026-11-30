@@ -149,7 +149,7 @@ pub(super) fn test_state(config: &Arc<RuntimeConfig>) -> SharedState {
     let mail_loggers = build_mail_loggers(config).expect("mail error loggers");
     let mail_resolvers = build_mail_resolvers(config);
     let (reload, _) = watch::channel(0_u64);
-    SharedState {
+    SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: config.clone(),
             listener_groups: build_listener_groups(config).into(),
@@ -157,6 +157,7 @@ pub(super) fn test_state(config: &Arc<RuntimeConfig>) -> SharedState {
             upstream_keepalive_generation: 0,
         })),
         reload: Arc::new(reload),
+        shard_reloads: Mutex::new(Vec::new()),
         tls_configs: Arc::new(RwLock::new(HashMap::new())),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),
@@ -171,12 +172,11 @@ pub(super) fn test_state(config: &Arc<RuntimeConfig>) -> SharedState {
         limits: Arc::new(Mutex::new(LimitState::default())),
         stats: Arc::new(ConnectionStats::default()),
         upstream_keepalive: Arc::new(UpstreamKeepalivePool::default()),
-        upstream_keepalive_worker: 0,
         proxy_cache: Arc::new(ProxyCacheRegistry::new(config.http.as_ref())),
         client_tls_cache: Arc::new(ClientTlsConfigCache::default()),
         http2_budget: Arc::new(Http2Budget::new()),
         auto_https: Arc::new(AutoHttpsState::new(config.auto_https.clone())),
-    }
+    })
 }
 
 pub(super) fn read_fastcgi_test_length(data: &[u8], position: &mut usize) -> usize {

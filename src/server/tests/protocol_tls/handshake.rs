@@ -52,7 +52,7 @@ async fn completes_tls_handshake_and_serves_https() {
     let logger = Arc::new(Logger::new(&config.core.error_logs, &config.prefix).unwrap());
     let http_error_loggers = build_http_error_loggers(&config).unwrap();
     let (reload, _) = watch::channel(0_u64);
-    let state = SharedState {
+    let state = SharedState::from_inner(SharedStateInner {
         config: Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: config.clone(),
             listener_groups: build_listener_groups(&config).into(),
@@ -60,6 +60,7 @@ async fn completes_tls_handshake_and_serves_https() {
             upstream_keepalive_generation: 0,
         })),
         reload: Arc::new(reload),
+        shard_reloads: Mutex::new(Vec::new()),
         tls_configs: Arc::new(RwLock::new(HashMap::new())),
         http3_endpoints: Arc::new(Mutex::new(HashMap::new())),
         http3_control: Arc::new(Mutex::new(Vec::new())),
@@ -78,19 +79,18 @@ async fn completes_tls_handshake_and_serves_https() {
         limits: Arc::new(Mutex::new(LimitState::default())),
         stats: Arc::new(ConnectionStats::default()),
         upstream_keepalive: Arc::new(UpstreamKeepalivePool::default()),
-        upstream_keepalive_worker: 0,
         proxy_cache: Arc::new(ProxyCacheRegistry::new(config.http.as_ref())),
         client_tls_cache: Arc::new(ClientTlsConfigCache::default()),
         http2_budget: Arc::new(Http2Budget::new()),
         auto_https: Arc::new(AutoHttpsState::new(config.auto_https.clone())),
-    };
+    });
     let local = group.address.clone();
     let remote: SocketAddr = "127.0.0.1:45679".parse().unwrap();
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
         let stream = accept_http_tls(server_io, server_config).await.unwrap();
         let mut connection = ConnectionAddresses::direct(ListenAddress::Inet(remote), local);
-        connection.tls = Some(tls_connection_info(stream.get_ref().1));
+        connection.tls = Some(Arc::new(tls_connection_info(stream.get_ref().1)));
         handle_io(stream, connection, group, state).await;
     });
 

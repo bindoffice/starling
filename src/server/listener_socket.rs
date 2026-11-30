@@ -31,12 +31,20 @@ pub(in crate::server) fn bind_tcp_listener(
     TcpListener::from_std(listener)
 }
 
+const DEFAULT_UDP_SOCKET_BUFFER_SIZE: usize = 2 * 1024 * 1024;
+
 pub(in crate::server) fn bind_udp_socket(
     address: SocketAddr,
     options: &ListenSocketOptions,
 ) -> io::Result<UdpSocket> {
     let socket = create_socket(address, Type::DGRAM, Protocol::UDP)?;
     apply_socket_options(&socket, address, options)?;
+    if options.receive_buffer_size.is_none() {
+        let _ = socket.set_recv_buffer_size(DEFAULT_UDP_SOCKET_BUFFER_SIZE);
+    }
+    if options.send_buffer_size.is_none() {
+        let _ = socket.set_send_buffer_size(DEFAULT_UDP_SOCKET_BUFFER_SIZE);
+    }
     socket.bind(&address.into())?;
     socket.set_nonblocking(true)?;
 

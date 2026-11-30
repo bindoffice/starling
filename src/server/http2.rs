@@ -397,6 +397,7 @@ pub(super) async fn handle_h2_request(
                 outcome.server_tokens,
                 outcome.http2_chunk_size,
                 sendfile,
+                outcome.response_prepared,
             )
             .await
         }

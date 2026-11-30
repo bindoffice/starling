@@ -97,6 +97,7 @@ pub(in crate::server) fn spawn_http1_body_stream(
         created,
         idle_since,
         requests,
+        ..
     } = connection;
     tokio::spawn(run_channel_producer(sender, async move {
         let mut rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));
@@ -130,6 +131,8 @@ pub(super) fn return_stream_connection(
             created,
             idle_since,
             requests,
+            read_sleep: None,
+            head_scratch: Vec::new(),
         });
     }
 }

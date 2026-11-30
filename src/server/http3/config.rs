@@ -64,6 +64,14 @@ pub(in crate::server) fn build_http3_server_config(
     let mut transport = quinn::TransportConfig::default();
     transport
         .max_concurrent_bidi_streams(server.context.http2_limits.max_concurrent_streams.into());
+    // Drain each small stream contiguously rather than interleaving tiny
+    // responses across concurrent streams, improving packet packing and p50.
+    transport.send_fairness(false);
+    let mut ack_frequency = quinn::AckFrequencyConfig::default();
+    ack_frequency
+        .ack_eliciting_threshold(quinn::VarInt::from_u32(10))
+        .max_ack_delay(Some(Duration::from_millis(2)));
+    transport.ack_frequency_config(Some(ack_frequency));
     if !server.context.keepalive_timeout.is_zero() {
         transport.max_idle_timeout(Some(
             server

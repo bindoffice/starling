@@ -3,7 +3,7 @@ use std::io;
 use std::time::Duration;
 
 use super::super::*;
-use super::write::{proxy_request_head, write_remaining_proxy_body};
+use super::write::{write_proxy_request_head_into, write_remaining_proxy_body};
 use crate::http::RequestBodyStream;
 
 pub(super) async fn write_proxy_request_to_upstream(
@@ -23,14 +23,20 @@ pub(super) async fn write_proxy_request_to_upstream(
             outgoing,
             version,
             Some(context.proxy_send_timeout),
+            &mut connection.head_scratch,
         )
         .await;
     };
     #[cfg(not(target_os = "linux"))]
     let _ = &body_file;
 
-    let head = proxy_request_head(outgoing, version);
-    write_all_with_timeout(&mut connection.reader, &head, context.proxy_send_timeout).await?;
+    write_proxy_request_head_into(outgoing, version, &mut connection.head_scratch);
+    write_all_with_timeout(
+        &mut connection.reader,
+        &connection.head_scratch,
+        context.proxy_send_timeout,
+    )
+    .await?;
 
     #[cfg(target_os = "linux")]
     if let Some(stream) = connection.reader.get_mut().as_tcp_stream() {

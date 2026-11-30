@@ -81,6 +81,10 @@ pub(super) async fn serve_connection<S>(
     } = context;
     let in_flight = Arc::new(AtomicU64::new(0));
     let connection_stats = Arc::new(Mutex::new(state.stats.connection_started()));
+    let connection_id = connection_stats
+        .lock()
+        .map(|guard| guard.id())
+        .unwrap_or_default();
     let mut streams = JoinSet::new();
     let (connection_fault, mut connection_faults) = H2ConnectionFault::channel();
     let connection_started = Instant::now();
@@ -93,10 +97,26 @@ pub(super) async fn serve_connection<S>(
     let mut fatal_shutdown = false;
     let mut reload = state.reload_receiver();
     let shutdown_enabled = shutdown.is_some();
+    let mut cached_shutdown = shutdown
+        .as_mut()
+        .map(|rx| *rx.borrow_and_update())
+        .unwrap_or(ShutdownMode::Running);
 
     loop {
-        if let Some(mode) = requested_shutdown_mode(&shutdown) {
-            match mode {
+        while let Some(joined) = streams.try_join_next() {
+            if let Err(err) = joined {
+                state
+                    .logger
+                    .log(LogLevel::Error, format!("HTTP/2 stream task failed: {err}"));
+            }
+        }
+        if let Some(rx) = shutdown.as_mut()
+            && rx.has_changed().unwrap_or(true)
+        {
+            cached_shutdown = *rx.borrow_and_update();
+        }
+        if cached_shutdown.requested() {
+            match cached_shutdown {
                 ShutdownMode::Graceful if !draining && !shutting_down => {
                     draining = true;
                     shutdown_until.get_or_insert(Instant::now() + SHUTDOWN_GRACE_TIMEOUT);
@@ -163,6 +183,7 @@ pub(super) async fn serve_connection<S>(
         let idle_timeout = settings.idle_timeout(accepted_requests);
         let frame_timeout = frame_timeouts.next_deadline();
         let accepted = tokio::select! {
+            biased;
             accepted = connection.accept() => accepted,
             joined = streams.join_next(), if !streams.is_empty() => {
                 if let Some(Err(err)) = joined {
@@ -281,7 +302,7 @@ pub(super) async fn serve_connection<S>(
                 break;
             }
         };
-        state.stats.requests.fetch_add(1, Ordering::Relaxed);
+        state.stats.inc_requests();
         accepted_requests = accepted_requests.saturating_add(1);
         if in_flight.fetch_add(1, Ordering::Relaxed) == 0
             && let Ok(mut guard) = connection_stats.lock()
@@ -297,10 +318,7 @@ pub(super) async fn serve_connection<S>(
             max_header_field_size: settings.max_header_field_size,
             max_header_list_size: settings.limits.max_header_list_size as usize,
             nodelay: nodelay.clone(),
-            connection_id: connection_stats
-                .lock()
-                .map(|guard| guard.id())
-                .unwrap_or_default(),
+            connection_id,
             connection_started,
             served_requests: accepted_requests,
             body_preread_size: settings.limits.body_preread_size,
@@ -309,7 +327,7 @@ pub(super) async fn serve_connection<S>(
         };
         let connection_fault = connection_fault.clone();
         streams.spawn(async move {
-            let remote = addresses.remote.clone();
+            let remote = addresses.remote_addr_text.clone();
             if let Err(err) = super::handle_h2_request(
                 request,
                 respond,

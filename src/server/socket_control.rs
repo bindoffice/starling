@@ -4,8 +4,8 @@ use std::mem::MaybeUninit;
 use std::net::TcpStream as StdTcpStream;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "linux")]
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -24,11 +24,20 @@ enum Socket {
     Unix(std::os::unix::net::UnixStream),
 }
 
+impl Socket {
+    fn try_clone(&self) -> io::Result<Self> {
+        match self {
+            Self::Tcp(socket) => socket.try_clone().map(Self::Tcp),
+            #[cfg(unix)]
+            Self::Unix(socket) => socket.try_clone().map(Self::Unix),
+        }
+    }
+}
+
 struct ClientSocketControlInner {
-    #[cfg(unix)]
-    socket: AsyncFd<Socket>,
-    #[cfg(not(unix))]
     socket: Socket,
+    #[cfg(unix)]
+    async_fd: OnceLock<Option<AsyncFd<Socket>>>,
     nodelay_applied: AtomicBool,
 }
 
@@ -41,6 +50,14 @@ impl std::fmt::Debug for ClientSocketControl {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("ClientSocketControl")
     }
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PeekState {
+    Empty,
+    HasData,
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,30 +92,59 @@ impl ClientSocketControl {
     }
 
     fn from_socket(socket: Socket) -> Option<Self> {
-        #[cfg(unix)]
-        // SAFETY: Socket owns a valid file descriptor for the lifetime of the
-        // AsyncFd registration.
-        let socket = unsafe { AsyncFd::register(socket) }.ok()?;
         Some(Self {
             inner: Arc::new(ClientSocketControlInner {
                 socket,
+                #[cfg(unix)]
+                async_fd: OnceLock::new(),
                 nodelay_applied: AtomicBool::new(false),
             }),
         })
     }
 
+    #[cfg(unix)]
+    fn async_fd(&self) -> Option<&AsyncFd<Socket>> {
+        self.inner
+            .async_fd
+            .get_or_init(|| {
+                let cloned = self.inner.socket.try_clone().ok()?;
+                // SAFETY: cloned owns a valid file descriptor for the lifetime
+                // of the AsyncFd registration.
+                unsafe { AsyncFd::register(cloned) }.ok()
+            })
+            .as_ref()
+    }
+
     pub(in crate::server) async fn wait_for_close_event(&self) {
         #[cfg(unix)]
-        loop {
-            let mut readiness = match self.inner.socket.readable().await {
-                Ok(readiness) => readiness,
-                Err(_) => std::future::pending().await,
+        {
+            let was_unregistered = self.inner.async_fd.get().is_none();
+            let Some(async_fd) = self.async_fd() else {
+                std::future::pending::<()>().await;
+                return;
             };
-            if self.close_detected() {
+            if was_unregistered && self.peek_socket_state() == PeekState::Closed {
                 return;
             }
-            readiness.clear_ready();
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            loop {
+                let mut readiness = match async_fd.readable().await {
+                    Ok(readiness) => readiness,
+                    Err(_) => std::future::pending().await,
+                };
+                match self.peek_socket_state() {
+                    PeekState::Closed => return,
+                    PeekState::Empty => {
+                        readiness.clear_ready();
+                    }
+                    PeekState::HasData => {
+                        readiness.clear_ready();
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        if self.peek_socket_state() == PeekState::Closed {
+                            return;
+                        }
+                    }
+                }
+            }
         }
         #[cfg(not(unix))]
         std::future::pending().await
@@ -163,6 +209,27 @@ impl ClientSocketControl {
         #[cfg(not(unix))]
         {
             ClientCloseState::Open
+        }
+    }
+
+    #[cfg(unix)]
+    fn peek_socket_state(&self) -> PeekState {
+        let mut byte = [MaybeUninit::<u8>::uninit()];
+        let result = match self.socket() {
+            Socket::Tcp(socket) => socket2::SockRef::from(socket).peek(&mut byte),
+            Socket::Unix(socket) => socket2::SockRef::from(socket).peek(&mut byte),
+        };
+        match result {
+            Ok(0) => PeekState::Closed,
+            Ok(_) => PeekState::HasData,
+            Err(error) => match error.raw_os_error() {
+                Some(code)
+                    if code == libc::EAGAIN || code == libc::EWOULDBLOCK || code == libc::EINTR =>
+                {
+                    PeekState::Empty
+                }
+                _ => PeekState::Closed,
+            },
         }
     }
 
@@ -242,10 +309,16 @@ impl ClientSocketControl {
                     if error == rustix::io::Errno::AGAIN
                         || error == rustix::io::Errno::WOULDBLOCK =>
                 {
+                    let Some(async_fd) = self.async_fd() else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "sendfile readiness registration failed",
+                        ));
+                    };
                     let mut readiness = if timeout == Duration::ZERO {
-                        self.inner.socket.writable().await
+                        async_fd.writable().await
                     } else {
-                        tokio::time::timeout(timeout, self.inner.socket.writable())
+                        tokio::time::timeout(timeout, async_fd.writable())
                             .await
                             .map_err(|_| {
                                 io::Error::new(io::ErrorKind::TimedOut, "sendfile timed out")
@@ -283,14 +356,7 @@ impl ClientSocketControl {
     }
 
     fn socket(&self) -> &Socket {
-        #[cfg(unix)]
-        {
-            self.inner.socket.get_ref()
-        }
-        #[cfg(not(unix))]
-        {
-            &self.inner.socket
-        }
+        &self.inner.socket
     }
 }
 
@@ -335,7 +401,13 @@ impl h2::SendFileSink for ClientSocketControl {
             match error.raw_os_error() {
                 Some(libc::EINTR) => continue,
                 Some(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK => {
-                    let mut readiness = match self.inner.socket.poll_write_ready(cx) {
+                    let Some(async_fd) = self.async_fd() else {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "socket readiness registration failed",
+                        )));
+                    };
+                    let mut readiness = match async_fd.poll_write_ready(cx) {
                         Poll::Ready(result) => result?,
                         Poll::Pending => return Poll::Pending,
                     };
@@ -368,7 +440,13 @@ impl h2::SendFileSink for ClientSocketControl {
                     if error == rustix::io::Errno::AGAIN
                         || error == rustix::io::Errno::WOULDBLOCK =>
                 {
-                    let mut readiness = match self.inner.socket.poll_write_ready(cx) {
+                    let Some(async_fd) = self.async_fd() else {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "sendfile readiness registration failed",
+                        )));
+                    };
+                    let mut readiness = match async_fd.poll_write_ready(cx) {
                         Poll::Ready(result) => result?,
                         Poll::Pending => return Poll::Pending,
                     };

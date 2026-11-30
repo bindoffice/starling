@@ -9,7 +9,7 @@ pub(in crate::server) use types::{
 use variables::apply_connection_variables;
 
 pub(in crate::server) async fn dispatch_http_request(
-    snapshot: RuntimeSnapshot,
+    snapshot: Arc<RuntimeSnapshot>,
     group: &ListenerGroup,
     context: DispatchRequestContext<'_>,
     state: &SharedState,
@@ -24,12 +24,10 @@ pub(in crate::server) async fn dispatch_http_request(
         client_abort,
         request_length,
     } = context;
-    let RuntimeSnapshot {
-        config,
-        listener_groups,
-        http_error_loggers,
-        upstream_keepalive_generation,
-    } = snapshot;
+    let config = &snapshot.config;
+    let listener_groups = &snapshot.listener_groups;
+    let http_error_loggers = &snapshot.http_error_loggers;
+    let upstream_keepalive_generation = snapshot.upstream_keepalive_generation;
     let Some(http) = config.http.as_ref() else {
         return Some(DispatchAction::Response(DispatchOutcome {
             response: error_response(404),
@@ -57,7 +55,7 @@ pub(in crate::server) async fn dispatch_http_request(
     let server = server_id
         .and_then(|server_id| http.servers.get(server_id))
         .unwrap_or_else(|| {
-            let active_group = current_listener_group(&listener_groups, group);
+            let active_group = current_listener_group(listener_groups, group);
             select_server(http, active_group, &host)
         });
     if invalid_host {
@@ -78,13 +76,13 @@ pub(in crate::server) async fn dispatch_http_request(
     };
     if !invalid_host
         && let Some(action) = automatic_https_action(
-            &config,
+            config,
             group,
             server,
             request,
             &host,
             state,
-            &http_error_loggers,
+            http_error_loggers,
         )
     {
         return Some(action);
@@ -152,7 +150,7 @@ pub(in crate::server) async fn dispatch_http_request(
                 variables.args.clear();
                 variables.status = 400;
                 let error_logger =
-                    http_logger_for_context(state, &http_error_loggers, &server.context);
+                    http_logger_for_context(state, http_error_loggers, &server.context);
                 let response = error_response(400);
                 log_access(http, &server.context, &variables);
                 return Some(DispatchAction::Response(DispatchOutcome {
@@ -253,7 +251,7 @@ pub(in crate::server) async fn dispatch_http_request(
             Ok(mut tunnel) => {
                 tunnel.error_logger = Some(http_logger_for_context(
                     state,
-                    &http_error_loggers,
+                    http_error_loggers,
                     &processed.context,
                 ));
                 tunnel.connection_guard = connection_guard.take();
@@ -261,7 +259,7 @@ pub(in crate::server) async fn dispatch_http_request(
             }
             Err(response) => {
                 let error_logger =
-                    http_logger_for_context(state, &http_error_loggers, &processed.context);
+                    http_logger_for_context(state, http_error_loggers, &processed.context);
                 return Some(DispatchAction::Response(DispatchOutcome {
                     response: *response,
                     response_prepared: false,
@@ -315,7 +313,7 @@ pub(in crate::server) async fn dispatch_http_request(
                 variables: variables.clone(),
             })
         });
-        let error_logger = http_logger_for_context(state, &http_error_loggers, &processed.context);
+        let error_logger = http_logger_for_context(state, http_error_loggers, &processed.context);
         return Some(DispatchAction::Response(DispatchOutcome {
             response,
             response_prepared: false,
@@ -495,7 +493,7 @@ pub(in crate::server) async fn dispatch_http_request(
         0,
     );
 
-    let error_logger = http_logger_for_context(state, &http_error_loggers, &processed.context);
+    let error_logger = http_logger_for_context(state, http_error_loggers, &processed.context);
     Some(DispatchAction::Response(DispatchOutcome {
         response,
         response_prepared: true,

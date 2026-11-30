@@ -6,7 +6,7 @@ pub(in crate::server) async fn handle_io<S>(
     group: ListenerGroup,
     state: SharedState,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     handle_io_with_reset(stream, connection, group, state, None, None).await;
 }
@@ -19,7 +19,7 @@ pub(in crate::server) async fn handle_io_with_reset<S>(
     reset_target: Option<TimeoutReset>,
     control: Option<ClientSocketControl>,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: SplitIo,
 {
     connection::handle_io_with_shutdown(
         stream,

@@ -26,11 +26,9 @@ where
             };
         };
         tokio::select! {
+            biased;
             output = dispatch.as_mut() => {
-                if client_abort.upstream_active()
-                    && control.close_detected()
-                    && !client_abort.preserve()
-                {
+                if close_seen && client_abort.upstream_active() && !client_abort.preserve() {
                     client_abort.release_connection_limit();
                     return DispatchWait::Cancelled;
                 }
@@ -68,12 +66,22 @@ pub(in crate::server) async fn wait_for_client_close(
     client_abort: &ClientAbortState,
 ) {
     client_abort.wait_for_upstream_active().await;
+    #[cfg(unix)]
+    {
+        tokio::select! {
+            biased;
+            _ = client_abort.wait_for_client_eof() => {}
+            _ = control.wait_for_close_event() => {}
+        }
+    }
+    #[cfg(not(unix))]
     loop {
         if control.close_detected() {
             return;
         }
         tokio::select! {
-            _ = control.wait_for_close_event() => {}
+            biased;
+            _ = client_abort.wait_for_client_eof() => return,
             _ = tokio::time::sleep(Duration::from_millis(50)) => {}
         }
     }

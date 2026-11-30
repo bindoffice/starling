@@ -65,8 +65,8 @@ use crate::http::{
     UpstreamBodyBufferOptions, UpstreamBodyBufferPolicy, UpstreamBodyKind, UpstreamResponse,
     UpstreamResponseHead, error_response, parse_accel_buffering, prepare_response_for_write,
     prepare_response_headers, read_request_head_with_limits_and_buffers,
-    read_upstream_response_body, read_upstream_response_head, reason_phrase, response_head_length,
-    sanitize_header_value, store_request_body, write_prepared_response_head,
+    read_upstream_response_body_with_options, read_upstream_response_head, reason_phrase,
+    response_head_length, sanitize_header_value, store_request_body, write_prepared_response_head,
     write_prepared_response_with_scratch, write_response,
 };
 use crate::logging::{
@@ -175,27 +175,26 @@ pub(in crate::server) async fn wait_for_optional_shutdown(
     }
 }
 
-pub(in crate::server) fn shutdown_requested(
-    shutdown: &Option<watch::Receiver<ShutdownMode>>,
-) -> bool {
-    requested_shutdown_mode(shutdown).is_some()
-}
-
-pub(in crate::server) fn requested_shutdown_mode(
-    shutdown: &Option<watch::Receiver<ShutdownMode>>,
-) -> Option<ShutdownMode> {
-    shutdown
-        .as_ref()
-        .map(|shutdown| *shutdown.borrow())
-        .filter(|mode| mode.requested())
-}
-
 type Http3EndpointRegistry = HashMap<ListenAddress, Vec<(u64, quinn::Endpoint)>>;
 
 #[derive(Clone)]
 pub struct SharedState {
+    inner: Arc<SharedStateInner>,
+    upstream_keepalive_worker: usize,
+}
+
+impl std::ops::Deref for SharedState {
+    type Target = SharedStateInner;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+pub struct SharedStateInner {
     config: Arc<ArcSwap<RuntimeSnapshot>>,
     reload: Arc<watch::Sender<u64>>,
+    shard_reloads: Mutex<Vec<watch::Sender<u64>>>,
     tls_configs: Arc<RwLock<HashMap<ListenAddress, Arc<HttpTlsConfigs>>>>,
     http3_endpoints: Arc<Mutex<Http3EndpointRegistry>>,
     http3_control: Arc<Mutex<Vec<mpsc::UnboundedSender<Http3Control>>>>,
@@ -210,7 +209,6 @@ pub struct SharedState {
     limits: Arc<Mutex<LimitState>>,
     stats: Arc<ConnectionStats>,
     upstream_keepalive: Arc<UpstreamKeepalivePool>,
-    upstream_keepalive_worker: usize,
     proxy_cache: Arc<ProxyCacheRegistry>,
     client_tls_cache: Arc<ClientTlsConfigCache>,
     http2_budget: Arc<Http2Budget>,
@@ -226,15 +224,27 @@ pub(in crate::server) struct RuntimeSnapshot {
 }
 
 impl SharedState {
-    /// Pair a request config with its keepalive generation in one atomic load.
-    pub(in crate::server) fn config_snapshot(&self) -> RuntimeSnapshot {
-        let snapshot = self.config.load();
-        RuntimeSnapshot {
-            config: snapshot.config.clone(),
-            listener_groups: snapshot.listener_groups.clone(),
-            http_error_loggers: snapshot.http_error_loggers.clone(),
-            upstream_keepalive_generation: snapshot.upstream_keepalive_generation,
+    pub(in crate::server) fn from_inner(inner: SharedStateInner) -> Self {
+        Self {
+            inner: Arc::new(inner),
+            upstream_keepalive_worker: 0,
         }
+    }
+
+    pub(in crate::server) fn register_shard_reloads(&self, workers: usize) {
+        if let Ok(mut shards) = self.shard_reloads.lock() {
+            shards.clear();
+            let current = *self.reload.borrow();
+            for _ in 0..workers {
+                let (tx, _) = watch::channel(current);
+                shards.push(tx);
+            }
+        }
+    }
+
+    /// Pair a request config with its keepalive generation in one atomic load.
+    pub(in crate::server) fn config_snapshot(&self) -> Arc<RuntimeSnapshot> {
+        self.config.load_full()
     }
 
     pub(in crate::server) fn current_config(&self) -> Arc<RuntimeConfig> {
@@ -242,17 +252,38 @@ impl SharedState {
     }
 
     pub(in crate::server) fn reload_receiver(&self) -> watch::Receiver<u64> {
+        if let Ok(shards) = self.shard_reloads.lock()
+            && let Some(sender) = shards.get(self.upstream_keepalive_worker)
+        {
+            return sender.subscribe();
+        }
         self.reload.subscribe()
     }
 
     pub(in crate::server) fn notify_reload(&self) {
-        self.reload
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        let mut next_generation = 0_u64;
+        self.reload.send_modify(|generation| {
+            *generation = generation.wrapping_add(1);
+            next_generation = *generation;
+        });
+        if let Ok(shards) = self.shard_reloads.lock() {
+            for sender in shards.iter() {
+                let _ = sender.send(next_generation);
+            }
+        }
     }
 }
 
+const CONNECTION_STATS_SHARDS: usize = 64;
+static NEXT_STATS_SHARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static STATS_THREAD_SHARD: usize =
+        NEXT_STATS_SHARD.fetch_add(1, Ordering::Relaxed) & (CONNECTION_STATS_SHARDS - 1);
+}
+
+#[repr(align(64))]
 #[derive(Default)]
-struct ConnectionStats {
+struct ConnectionStatsShard {
     accepted: AtomicU64,
     handled: AtomicU64,
     requests: AtomicU64,
@@ -260,6 +291,23 @@ struct ConnectionStats {
     reading: AtomicU64,
     writing: AtomicU64,
     waiting: AtomicU64,
+}
+
+#[repr(align(64))]
+struct ConnectionStats {
+    next_id: AtomicU64,
+    shards: Box<[ConnectionStatsShard]>,
+}
+
+impl Default for ConnectionStats {
+    fn default() -> Self {
+        Self {
+            next_id: AtomicU64::new(0),
+            shards: (0..CONNECTION_STATS_SHARDS)
+                .map(|_| ConnectionStatsShard::default())
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -272,20 +320,79 @@ enum ConnectionPhase {
 
 struct ConnectionStatsGuard {
     stats: Arc<ConnectionStats>,
+    shard: usize,
     phase: Option<ConnectionPhase>,
     id: u64,
 }
 
 impl ConnectionStats {
     fn connection_started(self: &Arc<Self>) -> ConnectionStatsGuard {
-        let id = self.accepted.fetch_add(1, Ordering::Relaxed) + 1;
-        self.handled.fetch_add(1, Ordering::Relaxed);
-        self.active.fetch_add(1, Ordering::Relaxed);
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let shard = STATS_THREAD_SHARD.with(|slot| *slot);
+        let counters = &self.shards[shard];
+        counters.accepted.fetch_add(1, Ordering::Relaxed);
+        counters.handled.fetch_add(1, Ordering::Relaxed);
+        counters.active.fetch_add(1, Ordering::Relaxed);
         ConnectionStatsGuard {
             stats: self.clone(),
+            shard,
             phase: Some(ConnectionPhase::Idle),
             id,
         }
+    }
+
+    fn inc_requests(&self) {
+        let shard = STATS_THREAD_SHARD.with(|slot| *slot);
+        self.shards[shard].requests.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn accepted(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.accepted.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    fn handled(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.handled.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    fn requests(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.requests.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    fn active(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.active.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    fn reading(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.reading.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    fn writing(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.writing.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    fn waiting(&self) -> u64 {
+        self.shards
+            .iter()
+            .map(|shard| shard.waiting.load(Ordering::Relaxed))
+            .sum()
     }
 }
 
@@ -314,27 +421,28 @@ impl ConnectionStatsGuard {
         if self.phase == Some(next) {
             return;
         }
+        let counters = &self.stats.shards[self.shard];
         match self.phase {
             Some(ConnectionPhase::Reading) => {
-                self.stats.reading.fetch_sub(1, Ordering::Relaxed);
+                counters.reading.fetch_sub(1, Ordering::Relaxed);
             }
             Some(ConnectionPhase::Waiting) => {
-                self.stats.waiting.fetch_sub(1, Ordering::Relaxed);
+                counters.waiting.fetch_sub(1, Ordering::Relaxed);
             }
             Some(ConnectionPhase::Writing) => {
-                self.stats.writing.fetch_sub(1, Ordering::Relaxed);
+                counters.writing.fetch_sub(1, Ordering::Relaxed);
             }
             Some(ConnectionPhase::Idle) | None => {}
         }
         match next {
             ConnectionPhase::Reading => {
-                self.stats.reading.fetch_add(1, Ordering::Relaxed);
+                counters.reading.fetch_add(1, Ordering::Relaxed);
             }
             ConnectionPhase::Waiting => {
-                self.stats.waiting.fetch_add(1, Ordering::Relaxed);
+                counters.waiting.fetch_add(1, Ordering::Relaxed);
             }
             ConnectionPhase::Writing => {
-                self.stats.writing.fetch_add(1, Ordering::Relaxed);
+                counters.writing.fetch_add(1, Ordering::Relaxed);
             }
             ConnectionPhase::Idle => {}
         }
@@ -344,27 +452,28 @@ impl ConnectionStatsGuard {
 
 impl Drop for ConnectionStatsGuard {
     fn drop(&mut self) {
+        let counters = &self.stats.shards[self.shard];
         match self.phase.take() {
             Some(ConnectionPhase::Reading) => {
-                self.stats.reading.fetch_sub(1, Ordering::Relaxed);
+                counters.reading.fetch_sub(1, Ordering::Relaxed);
             }
             Some(ConnectionPhase::Waiting) => {
-                self.stats.waiting.fetch_sub(1, Ordering::Relaxed);
+                counters.waiting.fetch_sub(1, Ordering::Relaxed);
             }
             Some(ConnectionPhase::Writing) => {
-                self.stats.writing.fetch_sub(1, Ordering::Relaxed);
+                counters.writing.fetch_sub(1, Ordering::Relaxed);
             }
             Some(ConnectionPhase::Idle) => {}
             None => {}
         }
-        self.stats.active.fetch_sub(1, Ordering::Relaxed);
+        counters.active.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
 #[derive(Debug, Clone)]
 struct ListenerGroup {
     address: ListenAddress,
-    server_ids: Vec<usize>,
+    server_ids: Arc<[usize]>,
     default_server_id: usize,
     ssl: bool,
     http2: bool,
@@ -388,7 +497,7 @@ struct ConnectionAddresses {
     proxy_protocol_server_addr: Option<IpAddr>,
     proxy_protocol_server_port: Option<u16>,
     proxy_protocol_tlvs: Option<Arc<[u8]>>,
-    tls: Option<TlsConnectionInfo>,
+    tls: Option<Arc<TlsConnectionInfo>>,
 }
 
 impl ConnectionAddresses {

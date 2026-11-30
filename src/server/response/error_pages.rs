@@ -321,7 +321,7 @@ mod tests {
     fn preserves_all_upstream_www_authenticate_values_for_401_error_pages() {
         let mut response = Response::new(401);
         response.add_header("WWW-Authenticate", "filtered-value");
-        response.upstream_control_mut().headers = vec![
+        response.upstream_control_mut().headers = Some(Arc::new(vec![
             Header {
                 name: "WWW-Authenticate".into(),
                 value: "Basic realm=\"one\"".into(),
@@ -334,7 +334,7 @@ mod tests {
                 name: "www-authenticate".into(),
                 value: "Bearer realm=\"two\"".into(),
             },
-        ];
+        ]));
 
         let challenges = preserved_auth_challenges(&response);
         assert_eq!(challenges.len(), 2);
@@ -360,7 +360,7 @@ mod tests {
     fn does_not_mix_local_headers_into_upstream_auth_challenges() {
         let mut response = Response::new(401);
         response.add_header("WWW-Authenticate", "Basic realm=\"local\"");
-        response.upstream_control_mut().headers.clear();
+        response.upstream_control_mut().headers = None;
         assert!(preserved_auth_challenges(&response).is_empty());
     }
 

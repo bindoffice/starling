@@ -18,8 +18,14 @@ async fn http1_body_task_treats_zero_limit_as_unlimited() {
         expect_continue: false,
         invalid_host: false,
     };
-    let task = Http1BodyTask::spawn(BufReader::new(read_half), &head, Duration::from_secs(1), 0)
-        .expect("content-length body task");
+    let task = Http1BodyTask::spawn(
+        BufReader::new(read_half),
+        &head,
+        Duration::from_secs(1),
+        0,
+        None,
+    )
+    .expect("content-length body task");
     let stream = task.stream();
 
     client.write_all(b"part").await.unwrap();

@@ -7,4 +7,4 @@ pub use types::{
     LeastTimeConfig, LeastTimeMode, UpstreamAttemptTiming, UpstreamConfig, UpstreamKeepaliveConfig,
     UpstreamMethod, UpstreamServer,
 };
-pub(in crate::config::compile) use types::{UpstreamHealth, UpstreamTiming};
+pub(in crate::config::compile) use types::{UpstreamHealthState, UpstreamTiming};
