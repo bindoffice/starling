@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io;
 use std::io::BufReader as StdBufReader;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
@@ -694,8 +695,8 @@ impl Drop for ConnectionStatsGuard {
     }
 }
 
-#[derive(Debug, Clone)]
-struct ListenerGroup {
+#[derive(Debug)]
+struct ListenerGroupInner {
     address: ListenAddress,
     server_ids: Arc<[usize]>,
     default_server_id: usize,
@@ -706,6 +707,17 @@ struct ListenerGroup {
     quic: bool,
     proxy_protocol: bool,
     socket_options: ListenSocketOptions,
+}
+
+#[derive(Debug, Clone)]
+struct ListenerGroup(Arc<ListenerGroupInner>);
+
+impl Deref for ListenerGroup {
+    type Target = ListenerGroupInner;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 #[derive(Clone)]

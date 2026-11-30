@@ -223,7 +223,11 @@ pub(super) async fn serve_connection<S>(
                 }
             } => {
                 if let Some(frame) = frame_timeouts.take_expired(Instant::now()) {
-                    if frame.headers {
+                    if frame.connection {
+                        connection.abrupt_shutdown(h2::Reason::PROTOCOL_ERROR);
+                        fatal_shutdown = true;
+                        break;
+                    } else if frame.headers {
                         // The HEADERS block may not have produced an h2 stream
                         // yet, so queue the wire-level reset directly.
                         connection.queue_raw_reset(frame.stream_id, h2::Reason::PROTOCOL_ERROR);

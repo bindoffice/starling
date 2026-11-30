@@ -33,9 +33,41 @@ pub(in crate::server) trait SplitIo:
     AsyncRead + AsyncWrite + Send + Unpin + 'static
 {
     type Read: AsyncRead + Send + Unpin + 'static;
-    type Write: AsyncWrite + Send + Unpin + 'static;
+    type Write: SplitIoWrite;
 
     fn split_io(self) -> (Self::Read, Self::Write);
+}
+
+pub(in crate::server) trait SplitIoWrite:
+    AsyncWrite + Send + Unpin + 'static
+{
+    /// Drop the write half without issuing a graceful TCP FIN.
+    ///
+    /// Timeout resets configure `SO_LINGER(0)` first, so closing the remaining
+    /// socket descriptors must produce an RST instead of an empty FIN segment.
+    fn suppress_shutdown(self);
+}
+
+impl SplitIoWrite for tokio::net::tcp::OwnedWriteHalf {
+    fn suppress_shutdown(self) {
+        self.forget();
+    }
+}
+
+#[cfg(unix)]
+impl SplitIoWrite for tokio::net::unix::OwnedWriteHalf {
+    fn suppress_shutdown(self) {
+        self.forget();
+    }
+}
+
+impl<T> SplitIoWrite for tokio::io::WriteHalf<T>
+where
+    T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    fn suppress_shutdown(self) {
+        drop(self);
+    }
 }
 
 impl SplitIo for TcpStream {

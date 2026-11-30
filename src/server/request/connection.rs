@@ -621,6 +621,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
                 format!("setsockopt(SO_LINGER) failed: {err}"),
             );
         }
+        S::Write::suppress_shutdown(write_half);
         return;
     }
     let _ = write_half.shutdown().await;

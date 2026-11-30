@@ -124,17 +124,19 @@ pub(in crate::server) fn build_listener_groups(config: &RuntimeConfig) -> Vec<Li
     }
     let mut result: Vec<_> = groups
         .into_iter()
-        .map(|(address, group)| ListenerGroup {
-            address,
-            default_server_id: group.default_server_id.unwrap_or(group.server_ids[0]),
-            server_ids: group.server_ids.into(),
-            ssl: group.ssl || group.quic,
-            http2: group.http2,
-            http3: group.http3,
-            tcp: group.tcp,
-            quic: group.quic,
-            proxy_protocol: group.proxy_protocol,
-            socket_options: group.socket_options,
+        .map(|(address, group)| {
+            ListenerGroup(Arc::new(ListenerGroupInner {
+                address,
+                default_server_id: group.default_server_id.unwrap_or(group.server_ids[0]),
+                server_ids: group.server_ids.into(),
+                ssl: group.ssl || group.quic,
+                http2: group.http2,
+                http3: group.http3,
+                tcp: group.tcp,
+                quic: group.quic,
+                proxy_protocol: group.proxy_protocol,
+                socket_options: group.socket_options,
+            }))
         })
         .filter(|group| group.tcp || group.quic)
         .collect();

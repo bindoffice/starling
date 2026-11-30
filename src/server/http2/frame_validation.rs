@@ -1,6 +1,7 @@
 use super::frame_timeout::FrameTimeoutTracker;
 use super::hpack_validation::{HeaderBlockError, HeaderBlockValidator};
 use super::*;
+use bytes::{Buf, BufMut, BytesMut};
 use std::io::IoSlice;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -9,6 +10,7 @@ mod tests;
 
 const HTTP2_PREFACE_LEN: usize = 24;
 const FRAME_HEADER_LEN: usize = 9;
+const READ_CHUNK_SIZE: usize = 8192;
 #[cfg(test)]
 const DEFAULT_MAX_FRAME_SIZE: usize = 16 * 1024;
 
@@ -59,12 +61,11 @@ impl HeaderFrame {
 pub(super) struct FrameValidatedStream<S> {
     inner: S,
     preface_seen: usize,
-    header: [u8; FRAME_HEADER_LEN],
-    header_len: usize,
+    buffer: BytesMut,
+    read_position: usize,
+    validated_end: usize,
+    frame_end: usize,
     payload_remaining: usize,
-    frame_buffer: Vec<u8>,
-    ready: Vec<u8>,
-    ready_position: usize,
     last_stream_id: u32,
     fatal: Option<h2::Reason>,
     goaway: Option<Vec<u8>>,
@@ -92,12 +93,11 @@ impl<S: Unpin> FrameValidatedStream<S> {
         Self {
             inner,
             preface_seen: 0,
-            header: [0; FRAME_HEADER_LEN],
-            header_len: 0,
+            buffer: BytesMut::with_capacity(READ_CHUNK_SIZE),
+            read_position: 0,
+            validated_end: 0,
+            frame_end: 0,
             payload_remaining: 0,
-            frame_buffer: Vec::new(),
-            ready: Vec::with_capacity(8192),
-            ready_position: 0,
             last_stream_id: 0,
             fatal: None,
             goaway: None,
@@ -115,101 +115,53 @@ impl<S: Unpin> FrameValidatedStream<S> {
         }
     }
 
-    fn process(&mut self, mut bytes: &[u8]) {
+    fn process(&mut self) {
         if self.preface_seen < HTTP2_PREFACE_LEN {
-            let length = (HTTP2_PREFACE_LEN - self.preface_seen).min(bytes.len());
-            self.ready.extend_from_slice(&bytes[..length]);
+            let length = (HTTP2_PREFACE_LEN - self.preface_seen)
+                .min(self.buffer.len().saturating_sub(self.validated_end));
             self.preface_seen += length;
-            bytes = &bytes[length..];
+            self.validated_end += length;
         }
 
-        while !bytes.is_empty() && self.fatal.is_none() {
+        while self.validated_end < self.buffer.len() && self.fatal.is_none() {
             let discard = self.timeouts.discard_remaining();
             if discard != 0 {
-                self.reset_partial_frame();
-                let length = discard.min(bytes.len());
-                self.timeouts.consume_discard(length);
-                bytes = &bytes[length..];
+                self.discard_timed_out_bytes(discard);
                 continue;
             }
 
             if self.payload_remaining != 0 {
-                let length = self.payload_remaining.min(bytes.len());
-                if let Err(reason) = self.inspect_payload(&bytes[..length]) {
-                    self.begin_goaway(reason);
-                    break;
-                }
-                self.frame_buffer.extend_from_slice(&bytes[..length]);
-                self.payload_remaining -= length;
-                bytes = &bytes[length..];
-                self.finish_frame();
-                continue;
-            }
-
-            // Fast path: a complete frame is already available in `bytes`, so
-            // validate its payload in place and append directly to `ready`
-            // without staging through `self.header` and `self.frame_buffer`.
-            if self.header_len == 0 && bytes.len() >= FRAME_HEADER_LEN {
-                let header: &[u8; FRAME_HEADER_LEN] = bytes[..FRAME_HEADER_LEN]
-                    .try_into()
-                    .expect("slice length checked above");
-                let frame_length = frame_length(header);
-                let kind = header[3];
-                let flags = header[4];
-                let stream_id = frame_stream_id(header);
-                if let Some(reason) =
-                    invalid_frame_shape(kind, flags, frame_length, self.max_frame_size)
+                let start = self.frame_end - self.payload_remaining;
+                let end = self.buffer.len().min(self.frame_end);
+                if start < end
+                    && let Err(reason) = self.inspect_payload_range(start, end)
                 {
                     self.begin_goaway(reason);
                     break;
                 }
-                if kind == FRAME_PUSH_PROMISE {
-                    self.begin_goaway(h2::Reason::PROTOCOL_ERROR);
+                self.payload_remaining -= end.saturating_sub(start);
+                if self.payload_remaining != 0 {
                     break;
                 }
-                if kind == FRAME_SETTINGS && flags & FLAG_SETTINGS_ACK != 0 {
-                    self.settings_acked.store(true, Ordering::Relaxed);
-                }
-                self.last_stream_id = self.last_stream_id.max(stream_id);
-                let total = FRAME_HEADER_LEN + frame_length;
-                if bytes.len() >= total {
-                    self.payload_kind = kind;
-                    self.payload_stream_id = stream_id;
-                    self.start_frame_payload(kind, flags, stream_id, frame_length);
-                    if frame_length != 0
-                        && let Err(reason) = self.inspect_payload(&bytes[FRAME_HEADER_LEN..total])
-                    {
-                        self.begin_goaway(reason);
-                        break;
-                    }
-                    self.ready.extend_from_slice(&bytes[..total]);
-                    self.timeouts.frame_complete();
-                    bytes = &bytes[total..];
-                    continue;
-                }
-                self.frame_buffer.clear();
-                self.frame_buffer.extend_from_slice(header);
-                self.payload_remaining = frame_length;
-                self.payload_kind = kind;
-                self.payload_stream_id = stream_id;
-                self.start_frame_payload(kind, flags, stream_id, frame_length);
-                bytes = &bytes[FRAME_HEADER_LEN..];
+                self.validated_end = self.frame_end;
+                self.frame_end = 0;
+                self.timeouts.frame_complete();
                 continue;
             }
 
-            let length = (FRAME_HEADER_LEN - self.header_len).min(bytes.len());
-            self.header[self.header_len..self.header_len + length]
-                .copy_from_slice(&bytes[..length]);
-            self.header_len += length;
-            bytes = &bytes[length..];
-            if self.header_len != FRAME_HEADER_LEN {
+            let frame_start = self.validated_end;
+            if self.buffer.len() - frame_start < FRAME_HEADER_LEN {
                 break;
             }
 
-            let frame_length = frame_length(&self.header);
-            let kind = self.header[3];
-            let flags = self.header[4];
-            let stream_id = frame_stream_id(&self.header);
+            let header: &[u8; FRAME_HEADER_LEN] = self.buffer
+                [frame_start..frame_start + FRAME_HEADER_LEN]
+                .try_into()
+                .expect("slice length checked above");
+            let frame_length = frame_length(header);
+            let kind = header[3];
+            let flags = header[4];
+            let stream_id = frame_stream_id(header);
             if let Some(reason) =
                 invalid_frame_shape(kind, flags, frame_length, self.max_frame_size)
             {
@@ -224,33 +176,39 @@ impl<S: Unpin> FrameValidatedStream<S> {
                 self.settings_acked.store(true, Ordering::Relaxed);
             }
             self.last_stream_id = self.last_stream_id.max(stream_id);
-            self.frame_buffer.clear();
-            self.frame_buffer.extend_from_slice(&self.header);
-            self.header_len = 0;
+            self.frame_end = frame_start + FRAME_HEADER_LEN + frame_length;
             self.payload_remaining = frame_length;
             self.payload_kind = kind;
             self.payload_stream_id = stream_id;
             self.start_frame_payload(kind, flags, stream_id, frame_length);
-            self.finish_frame();
+            if self.fatal.is_some() {
+                break;
+            }
+
+            let payload_start = frame_start + FRAME_HEADER_LEN;
+            let available_end = self.buffer.len().min(self.frame_end);
+            if payload_start < available_end
+                && let Err(reason) = self.inspect_payload_range(payload_start, available_end)
+            {
+                self.begin_goaway(reason);
+                break;
+            }
+            self.payload_remaining -= available_end.saturating_sub(payload_start);
+            if self.payload_remaining != 0 {
+                break;
+            }
+            self.validated_end = self.frame_end;
+            self.frame_end = 0;
+            self.timeouts.frame_complete();
         }
         if self.fatal.is_none() {
             self.record_frame_timeout();
         }
     }
 
-    fn finish_frame(&mut self) {
-        if self.payload_remaining != 0 {
-            return;
-        }
-        self.ready.extend_from_slice(&self.frame_buffer);
-        self.frame_buffer.clear();
-        self.timeouts.frame_complete();
-    }
-
     fn reset_partial_frame(&mut self) {
-        self.header_len = 0;
+        self.frame_end = 0;
         self.payload_remaining = 0;
-        self.frame_buffer.clear();
         self.header_frame = None;
         self.header_stream_id = None;
         self.hpack.reset();
@@ -258,16 +216,44 @@ impl<S: Unpin> FrameValidatedStream<S> {
     }
 
     fn record_frame_timeout(&self) {
-        if self.payload_remaining == 0 {
-            self.timeouts.frame_complete();
-        } else {
+        if self.payload_remaining != 0 {
             self.timeouts.frame_incomplete(
                 self.payload_stream_id,
                 self.payload_kind,
                 self.payload_remaining,
                 std::time::Instant::now(),
             );
+        } else if self.preface_seen == HTTP2_PREFACE_LEN
+            && self.buffer.len() - self.validated_end < FRAME_HEADER_LEN
+            && self.buffer.len() != self.validated_end
+        {
+            self.timeouts
+                .frame_header_incomplete(std::time::Instant::now());
         }
+    }
+
+    fn discard_timed_out_bytes(&mut self, discard: usize) {
+        let tail_start = self.validated_end;
+        let tail_len = self.buffer.len().saturating_sub(tail_start);
+        if tail_len == 0 {
+            return;
+        }
+        let frame_tail_len = if self.payload_remaining != 0 {
+            self.frame_end.saturating_sub(tail_start).min(tail_len)
+        } else {
+            0
+        };
+        let after_frame = tail_start + frame_tail_len;
+        let available = self.buffer.len().saturating_sub(after_frame);
+        let discarded = discard.min(available);
+        let keep_start = after_frame + discarded;
+        let keep_len = self.buffer.len().saturating_sub(keep_start);
+        if keep_len != 0 {
+            self.buffer.copy_within(keep_start.., tail_start);
+        }
+        self.buffer.truncate(tail_start + keep_len);
+        self.timeouts.consume_discard(discarded);
+        self.reset_partial_frame();
     }
 
     fn start_frame_payload(&mut self, kind: u8, flags: u8, stream_id: u32, length: usize) {
@@ -290,56 +276,16 @@ impl<S: Unpin> FrameValidatedStream<S> {
         }
     }
 
-    fn inspect_payload(&mut self, mut bytes: &[u8]) -> Result<(), h2::Reason> {
-        let Some(mut frame) = self.header_frame.take() else {
-            return Ok(());
-        };
-        while !bytes.is_empty() && frame.remaining != 0 {
-            if frame.prefix_remaining != 0 {
-                let length = frame.prefix_remaining.min(bytes.len());
-                if frame.padded && frame.pad_length.is_none() {
-                    frame.pad_length = Some(usize::from(bytes[0]));
-                }
-                frame.prefix_remaining -= length;
-                frame.remaining -= length;
-                bytes = &bytes[length..];
-                if frame.prefix_remaining == 0 {
-                    frame.header_remaining =
-                        frame.remaining.checked_sub(frame.pad_length.unwrap_or(0));
-                }
-                continue;
-            }
-
-            let Some(header_remaining) = frame.header_remaining else {
-                frame.remaining = 0;
-                break;
-            };
-            if header_remaining != 0 {
-                let length = header_remaining.min(bytes.len());
-                self.hpack
-                    .validate(&bytes[..length])
-                    .map_err(header_block_error_reason)?;
-                frame.header_remaining = Some(header_remaining - length);
-                frame.remaining -= length;
-                bytes = &bytes[length..];
-                continue;
-            }
-
-            let length = frame.remaining.min(bytes.len());
-            frame.remaining -= length;
-            bytes = &bytes[length..];
-        }
-
-        if frame.remaining == 0 {
-            if frame.end_headers {
-                self.hpack.finish().map_err(header_block_error_reason)?;
-                self.hpack.reset();
-                self.header_stream_id = None;
-            }
-        } else {
-            self.header_frame = Some(frame);
-        }
-        Ok(())
+    fn inspect_payload_range(&mut self, start: usize, end: usize) -> Result<(), h2::Reason> {
+        let mut frame = self.header_frame.take();
+        let result = inspect_payload_slice(
+            &mut frame,
+            &mut self.hpack,
+            &mut self.header_stream_id,
+            &self.buffer[start..end],
+        );
+        self.header_frame = frame;
+        result
     }
 
     fn finish_header_frame(&mut self) -> Option<h2::Reason> {
@@ -366,7 +312,12 @@ impl<S: Unpin> FrameValidatedStream<S> {
 
     fn begin_goaway(&mut self, reason: h2::Reason) {
         self.timeouts.frame_complete();
-        self.frame_buffer.clear();
+        self.buffer.truncate(self.validated_end);
+        self.frame_end = 0;
+        self.payload_remaining = 0;
+        self.header_frame = None;
+        self.header_stream_id = None;
+        self.hpack.reset();
         self.fatal = Some(reason);
         let mut frame = Vec::with_capacity(FRAME_HEADER_LEN + 8);
         frame.extend_from_slice(&[0, 0, 8, FRAME_GOAWAY, 0, 0, 0, 0, 0]);
@@ -376,14 +327,72 @@ impl<S: Unpin> FrameValidatedStream<S> {
     }
 
     fn read_ready(&mut self, buffer: &mut ReadBuf<'_>) {
-        let length = (self.ready.len() - self.ready_position).min(buffer.remaining());
-        buffer.put_slice(&self.ready[self.ready_position..self.ready_position + length]);
-        self.ready_position += length;
-        if self.ready_position == self.ready.len() {
-            self.ready.clear();
-            self.ready_position = 0;
+        let length = (self.validated_end - self.read_position).min(buffer.remaining());
+        buffer.put_slice(&self.buffer[self.read_position..self.read_position + length]);
+        self.read_position += length;
+        if self.read_position == self.validated_end {
+            self.buffer.advance(self.read_position);
+            self.validated_end -= self.read_position;
+            self.frame_end = self.frame_end.saturating_sub(self.read_position);
+            self.read_position = 0;
         }
     }
+}
+
+fn inspect_payload_slice(
+    header_frame: &mut Option<HeaderFrame>,
+    hpack: &mut HeaderBlockValidator,
+    header_stream_id: &mut Option<u32>,
+    mut bytes: &[u8],
+) -> Result<(), h2::Reason> {
+    let Some(mut frame) = header_frame.take() else {
+        return Ok(());
+    };
+    while !bytes.is_empty() && frame.remaining != 0 {
+        if frame.prefix_remaining != 0 {
+            let length = frame.prefix_remaining.min(bytes.len());
+            if frame.padded && frame.pad_length.is_none() {
+                frame.pad_length = Some(usize::from(bytes[0]));
+            }
+            frame.prefix_remaining -= length;
+            frame.remaining -= length;
+            bytes = &bytes[length..];
+            if frame.prefix_remaining == 0 {
+                frame.header_remaining = frame.remaining.checked_sub(frame.pad_length.unwrap_or(0));
+            }
+            continue;
+        }
+
+        let Some(header_remaining) = frame.header_remaining else {
+            frame.remaining = 0;
+            break;
+        };
+        if header_remaining != 0 {
+            let length = header_remaining.min(bytes.len());
+            hpack
+                .validate(&bytes[..length])
+                .map_err(header_block_error_reason)?;
+            frame.header_remaining = Some(header_remaining - length);
+            frame.remaining -= length;
+            bytes = &bytes[length..];
+            continue;
+        }
+
+        let length = frame.remaining.min(bytes.len());
+        frame.remaining -= length;
+        bytes = &bytes[length..];
+    }
+
+    if frame.remaining == 0 {
+        if frame.end_headers {
+            hpack.finish().map_err(header_block_error_reason)?;
+            hpack.reset();
+            *header_stream_id = None;
+        }
+    } else {
+        *header_frame = Some(frame);
+    }
+    Ok(())
 }
 
 impl<S: AsyncWrite + Unpin> FrameValidatedStream<S> {
@@ -427,7 +436,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for FrameValidatedStream<S> {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         loop {
-            if this.ready_position < this.ready.len() {
+            if this.read_position < this.validated_end {
                 this.read_ready(buffer);
                 return Poll::Ready(Ok(()));
             }
@@ -442,12 +451,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for FrameValidatedStream<S> {
                 return Poll::Ready(Ok(()));
             }
 
-            let mut input = [std::mem::MaybeUninit::<u8>::uninit(); 8192];
-            let mut read = ReadBuf::uninit(&mut input);
+            if this.buffer.capacity() - this.buffer.len() < READ_CHUNK_SIZE {
+                this.buffer.reserve(READ_CHUNK_SIZE);
+            }
+            let spare = this.buffer.spare_capacity_mut();
+            let spare_len = spare.len().min(READ_CHUNK_SIZE);
+            let mut read = ReadBuf::uninit(&mut spare[..spare_len]);
             match Pin::new(&mut this.inner).poll_read(cx, &mut read) {
                 Poll::Ready(Ok(())) if read.filled().is_empty() => this.eof = true,
                 Poll::Ready(Ok(())) => {
-                    this.process(read.filled());
+                    let length = read.filled().len();
+                    // SAFETY: `poll_read` initialized exactly `length` bytes in
+                    // the spare capacity that was passed to it.
+                    unsafe { this.buffer.advance_mut(length) };
+                    this.process();
                 }
                 Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
                 Poll::Pending => return Poll::Pending,

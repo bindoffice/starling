@@ -10,6 +10,7 @@ const FRAME_CONTINUATION: u8 = 0x9;
 pub(super) struct ExpiredFrame {
     pub(super) stream_id: u32,
     pub(super) headers: bool,
+    pub(super) connection: bool,
 }
 
 #[derive(Clone)]
@@ -35,6 +36,7 @@ struct PendingFrame {
     kind: u8,
     remaining: usize,
     deadline: Instant,
+    frame_header: bool,
 }
 
 impl FrameTimeoutTracker {
@@ -78,6 +80,23 @@ impl FrameTimeoutTracker {
             kind,
             remaining,
             deadline: now + timeout,
+            frame_header: false,
+        });
+        let active = state.pending.is_some() || state.discard_remaining != 0;
+        self.has_state.store(active, Ordering::Release);
+        let _ = self.changed.send(());
+    }
+
+    pub(super) fn frame_header_incomplete(&self, now: Instant) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        state.pending = (!state.header_timeout.is_zero()).then(|| PendingFrame {
+            stream_id: 0,
+            kind: FRAME_HEADERS,
+            remaining: 0,
+            deadline: now + state.header_timeout,
+            frame_header: true,
         });
         let active = state.pending.is_some() || state.discard_remaining != 0;
         self.has_state.store(active, Ordering::Release);
@@ -122,12 +141,17 @@ impl FrameTimeoutTracker {
         }
         let stream_id = frame.stream_id;
         let headers = matches!(frame.kind, FRAME_HEADERS | FRAME_CONTINUATION);
+        let connection = frame.frame_header;
         let remaining = frame.remaining;
         state.pending = None;
         state.discard_remaining = remaining;
         self.has_state.store(remaining != 0, Ordering::Release);
         let _ = self.changed.send(());
-        Some(ExpiredFrame { stream_id, headers })
+        Some(ExpiredFrame {
+            stream_id,
+            headers,
+            connection,
+        })
     }
 
     pub(super) fn discard_remaining(&self) -> usize {
@@ -201,6 +225,29 @@ mod tests {
         assert!(tracker.has_pending());
 
         tracker.consume_discard(16);
+        assert_eq!(tracker.discard_remaining(), 0);
+        assert!(!tracker.has_pending());
+    }
+
+    #[test]
+    fn incomplete_frame_header_expires_the_connection() {
+        let (tracker, mut events) =
+            FrameTimeoutTracker::new(Duration::from_millis(50), Duration::from_millis(100));
+        let now = Instant::now();
+
+        tracker.frame_header_incomplete(now);
+        assert!(tracker.has_pending());
+        assert!(events.changed.try_recv().is_ok());
+        assert!(
+            tracker
+                .take_expired(now + Duration::from_millis(49))
+                .is_none()
+        );
+
+        let expired = tracker
+            .take_expired(now + Duration::from_millis(50))
+            .expect("partial frame headers must expire");
+        assert!(expired.connection);
         assert_eq!(tracker.discard_remaining(), 0);
         assert!(!tracker.has_pending());
     }
