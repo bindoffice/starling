@@ -4,22 +4,22 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 use super::*;
-use crate::config::{TempPathConfig, UpstreamBufferingConfig};
+use crate::config::{TempPath, UpstreamBufferingConfig};
 
 #[derive(Debug, Clone)]
-pub struct UpstreamBodyBufferOptions {
+pub struct UpstreamBodyBufferOptions<'a> {
     pub memory_limit: usize,
     pub busy_limit: usize,
     pub buffer_count: usize,
     pub buffer_size: usize,
-    pub temp_path: Option<TempPathConfig>,
+    pub temp_path: Option<TempPath<'a>>,
     pub max_temp_file_size: u64,
     pub write_size: usize,
 }
 
-impl UpstreamBodyBufferOptions {
-    pub fn memory(limit: usize) -> Self {
-        Self {
+impl<'a> UpstreamBodyBufferOptions<'a> {
+    pub fn memory(limit: usize) -> UpstreamBodyBufferOptions<'static> {
+        UpstreamBodyBufferOptions {
             memory_limit: limit,
             busy_limit: limit,
             buffer_count: 1,
@@ -30,16 +30,16 @@ impl UpstreamBodyBufferOptions {
         }
     }
 
-    pub fn upstream(config: &UpstreamBufferingConfig) -> Self {
+    pub fn upstream(config: &'a UpstreamBufferingConfig) -> Self {
         Self::configured(config, config.enabled, true)
     }
 
-    pub fn buffered(config: &UpstreamBufferingConfig) -> Self {
+    pub fn buffered(config: &'a UpstreamBufferingConfig) -> Self {
         Self::configured(config, true, true)
     }
 
     pub fn for_upstream_headers(
-        config: &UpstreamBufferingConfig,
+        config: &'a UpstreamBufferingConfig,
         honor_x_accel_buffering: bool,
         headers: &[Header],
         body_kind: UpstreamBodyKind,
@@ -67,8 +67,20 @@ impl UpstreamBodyBufferOptions {
         Self::configured(config, config.enabled, needs_temp)
     }
 
+    pub fn into_owned(self) -> UpstreamBodyBufferOptions<'static> {
+        UpstreamBodyBufferOptions {
+            memory_limit: self.memory_limit,
+            busy_limit: self.busy_limit,
+            buffer_count: self.buffer_count,
+            buffer_size: self.buffer_size,
+            temp_path: self.temp_path.map(TempPath::into_owned),
+            max_temp_file_size: self.max_temp_file_size,
+            write_size: self.write_size,
+        }
+    }
+
     fn configured(
-        config: &UpstreamBufferingConfig,
+        config: &'a UpstreamBufferingConfig,
         enabled: bool,
         include_temp_path: bool,
     ) -> Self {
@@ -80,7 +92,7 @@ impl UpstreamBodyBufferOptions {
             busy_limit: config.resolved_busy_buffers_size(),
             buffer_count: config.buffers.count,
             buffer_size: config.buffers.size,
-            temp_path: include_temp_path.then(|| config.temp_path.clone()),
+            temp_path: include_temp_path.then(|| TempPath::borrowed(&config.temp_path)),
             max_temp_file_size: config.resolved_max_temp_file_size(),
             write_size: config.resolved_temp_file_write_size(),
         }
@@ -92,8 +104,8 @@ pub struct BufferedUpstreamBody {
     pub temp_file: Option<Arc<TempFileGuard>>,
 }
 
-pub(crate) struct BodyBuffer {
-    options: UpstreamBodyBufferOptions,
+pub(crate) struct BodyBuffer<'a> {
+    options: UpstreamBodyBufferOptions<'a>,
     memory: Vec<u8>,
     file: Option<tokio::fs::File>,
     file_length: u64,
@@ -101,8 +113,8 @@ pub(crate) struct BodyBuffer {
     length: u64,
 }
 
-impl BodyBuffer {
-    pub(crate) fn new(options: UpstreamBodyBufferOptions) -> Self {
+impl<'a> BodyBuffer<'a> {
+    pub(crate) fn new(options: UpstreamBodyBufferOptions<'a>) -> Self {
         Self {
             options,
             memory: Vec::new(),

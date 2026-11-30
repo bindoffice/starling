@@ -125,7 +125,7 @@ pub(super) struct UpstreamConnection {
     pub(super) created: Instant,
     pub(super) idle_since: Instant,
     pub(super) requests: u64,
-    pub(super) read_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    pub(super) read_sleep: PooledSleepSlot,
     pub(super) head_scratch: Vec<u8>,
     pub(super) response_line_scratch: String,
 }
@@ -139,7 +139,7 @@ impl UpstreamConnection {
             created: now,
             idle_since: now,
             requests: 0,
-            read_sleep: None,
+            read_sleep: PooledSleepSlot::default(),
             head_scratch: Vec::new(),
             response_line_scratch: String::new(),
         }
@@ -203,7 +203,10 @@ impl PooledUpstreamConnection {
 
     fn mark_idle(&mut self, idle_since: Instant) {
         match self {
-            Self::Http1(connection) => connection.idle_since = idle_since,
+            Self::Http1(connection) => {
+                connection.idle_since = idle_since;
+                connection.read_sleep.recycle();
+            }
             Self::Http2(connection) => connection.mark_idle(idle_since),
         }
     }
@@ -223,7 +226,6 @@ pub(super) struct UpstreamKeepalivePool {
 
 const UPSTREAM_KEEPALIVE_SHARDS: usize = 64;
 const MAX_TRACKED_WORKERS: usize = 64;
-const SMALL_BUCKET_LIMIT: usize = 8;
 const FRESH_HTTP1_SKIP_IDLE_PROBE: Duration = Duration::from_millis(50);
 
 static NEXT_KEEPALIVE_THREAD_SLOT: AtomicUsize = AtomicUsize::new(0);
@@ -232,22 +234,16 @@ thread_local! {
         NEXT_KEEPALIVE_THREAD_SLOT.fetch_add(1, Ordering::Relaxed);
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct BucketKey {
+struct SlotQueue {
     worker: usize,
     slot: usize,
-    upstream: Arc<str>,
+    connections: VecDeque<PooledUpstreamConnection>,
 }
 
-enum ShardEntries {
-    Small(Vec<(BucketKey, VecDeque<PooledUpstreamConnection>)>),
-    Map(HashMap<BucketKey, VecDeque<PooledUpstreamConnection>>),
-}
-
-impl Default for ShardEntries {
-    fn default() -> Self {
-        Self::Small(Vec::new())
-    }
+#[derive(Default)]
+struct ShardEntries {
+    // Indexed directly by compile-time compact `upstream_id: usize`.
+    by_upstream: Vec<Vec<SlotQueue>>,
 }
 
 impl ShardEntries {
@@ -255,90 +251,44 @@ impl ShardEntries {
         &mut self,
         worker: usize,
         slot: usize,
-        upstream: &str,
+        upstream_id: usize,
     ) -> Option<&mut VecDeque<PooledUpstreamConnection>> {
-        match self {
-            Self::Small(entries) => entries
-                .iter_mut()
-                .find(|(key, _)| {
-                    key.worker == worker && key.slot == slot && key.upstream.as_ref() == upstream
-                })
-                .map(|(_, queue)| queue),
-            Self::Map(map) => {
-                // Only reached when a single shard hosts > SMALL_BUCKET_LIMIT distinct buckets.
-                let lookup = BucketKey {
-                    worker,
-                    slot,
-                    upstream: Arc::from(upstream),
-                };
-                map.get_mut(&lookup)
-            }
-        }
+        self.by_upstream
+            .get_mut(upstream_id)?
+            .iter_mut()
+            .find(|entry| entry.worker == worker && entry.slot == slot)
+            .map(|entry| &mut entry.connections)
     }
 
     fn get_or_insert(
         &mut self,
         worker: usize,
         slot: usize,
-        upstream: &str,
+        upstream_id: usize,
     ) -> &mut VecDeque<PooledUpstreamConnection> {
-        let should_upgrade = matches!(
-            self,
-            Self::Small(entries)
-                if entries.len() >= SMALL_BUCKET_LIMIT
-                    && !entries.iter().any(|(key, _)| {
-                        key.worker == worker && key.slot == slot && key.upstream.as_ref() == upstream
-                    })
-        );
-        if should_upgrade {
-            let mut map = HashMap::with_capacity(SMALL_BUCKET_LIMIT + 1);
-            if let Self::Small(entries) = self {
-                for (existing_key, queue) in entries.drain(..) {
-                    map.insert(existing_key, queue);
-                }
-            }
-            *self = Self::Map(map);
+        if self.by_upstream.len() <= upstream_id {
+            self.by_upstream.resize_with(upstream_id + 1, Vec::new);
         }
-        match self {
-            Self::Small(entries) => {
-                if let Some(position) = entries.iter().position(|(key, _)| {
-                    key.worker == worker && key.slot == slot && key.upstream.as_ref() == upstream
-                }) {
-                    return &mut entries[position].1;
-                }
-                let key = BucketKey {
-                    worker,
-                    slot,
-                    upstream: Arc::from(upstream),
-                };
-                entries.push((key, VecDeque::new()));
-                &mut entries.last_mut().expect("pushed entry").1
-            }
-            Self::Map(map) => {
-                let key = BucketKey {
-                    worker,
-                    slot,
-                    upstream: Arc::from(upstream),
-                };
-                map.entry(key).or_default()
-            }
+        let queues = &mut self.by_upstream[upstream_id];
+        if let Some(position) = queues
+            .iter()
+            .position(|entry| entry.worker == worker && entry.slot == slot)
+        {
+            return &mut queues[position].connections;
         }
+        queues.push(SlotQueue {
+            worker,
+            slot,
+            connections: VecDeque::new(),
+        });
+        &mut queues.last_mut().expect("pushed slot queue").connections
     }
 
     #[cfg(test)]
-    fn count_for_upstream(&self, upstream: &str) -> usize {
-        match self {
-            Self::Small(entries) => entries
-                .iter()
-                .filter(|(key, _)| key.upstream.as_ref() == upstream)
-                .map(|(_, queue)| queue.len())
-                .sum(),
-            Self::Map(map) => map
-                .iter()
-                .filter(|(key, _)| key.upstream.as_ref() == upstream)
-                .map(|(_, queue)| queue.len())
-                .sum(),
-        }
+    fn count_for_upstream(&self, upstream_id: usize) -> usize {
+        self.by_upstream.get(upstream_id).map_or(0, |queues| {
+            queues.iter().map(|entry| entry.connections.len()).sum()
+        })
     }
 }
 
@@ -359,16 +309,14 @@ impl Default for UpstreamKeepalivePool {
     }
 }
 
-fn upstream_keepalive_shard(upstream: &str, worker: usize, slot: usize) -> usize {
-    // FNV-1a keeps the hot path independent from HashMap's randomized hasher
-    // while distributing named upstream blocks, worker runtimes, and intra-worker
-    // thread slots across independent cache-line-aligned locks.
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in upstream.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    let mixed = (hash as usize) ^ worker.wrapping_mul(0x9e37_79b9) ^ slot.wrapping_mul(0x517c_c1b7);
+#[inline]
+fn upstream_keepalive_shard(upstream_id: usize, worker: usize, slot: usize) -> usize {
+    // Integer mixing distributes compact upstream IDs, worker runtimes, and
+    // intra-worker thread slots across independent cache-line-aligned locks
+    // without hashing strings.
+    let mixed = upstream_id.wrapping_mul(0x9e37_79b9)
+        ^ worker.wrapping_mul(0x517c_c1b7)
+        ^ slot.wrapping_mul(0x27d4_eb2d);
     mixed & (UPSTREAM_KEEPALIVE_SHARDS - 1)
 }
 
@@ -409,40 +357,40 @@ impl UpstreamKeepalivePool {
     #[cfg(test)]
     pub(super) fn take(
         &self,
-        upstream: &str,
+        upstream_id: usize,
         key: &UpstreamPoolKey,
         config: &UpstreamKeepaliveConfig,
     ) -> Option<UpstreamConnection> {
-        self.take_for(0, upstream, key, config)
+        self.take_for(0, upstream_id, key, config)
     }
 
     pub(super) fn take_for(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         key: &UpstreamPoolKey,
         config: &UpstreamKeepaliveConfig,
     ) -> Option<UpstreamConnection> {
-        self.take_for_matching(worker, upstream, config, |entry| entry == key)
+        self.take_for_matching(worker, upstream_id, config, |entry| entry == key)
     }
 
     pub(super) fn take_for_matching<F>(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         matches: F,
     ) -> Option<UpstreamConnection>
     where
         F: Fn(&UpstreamPoolKey) -> bool,
     {
-        self.take_for_matching_with_probe(worker, upstream, config, false, matches)
+        self.take_for_matching_with_probe(worker, upstream_id, config, false, matches)
     }
 
     pub(super) fn take_for_matching_with_probe<F>(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         skip_fresh_probe: bool,
         matches: F,
@@ -450,7 +398,7 @@ impl UpstreamKeepalivePool {
     where
         F: Fn(&UpstreamPoolKey) -> bool,
     {
-        match self.take_pooled_matching(worker, upstream, config, skip_fresh_probe, matches)? {
+        match self.take_pooled_matching(worker, upstream_id, config, skip_fresh_probe, matches)? {
             PooledUpstreamConnection::Http1(connection) => Some(connection),
             PooledUpstreamConnection::Http2(_) => None,
         }
@@ -459,34 +407,34 @@ impl UpstreamKeepalivePool {
     #[cfg(test)]
     pub(super) fn take_http2(
         &self,
-        upstream: &str,
+        upstream_id: usize,
         key: &UpstreamPoolKey,
         config: &UpstreamKeepaliveConfig,
     ) -> Option<ProxyV2Connection> {
-        self.take_http2_for(0, upstream, key, config)
+        self.take_http2_for(0, upstream_id, key, config)
     }
 
     pub(super) fn take_http2_for(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         key: &UpstreamPoolKey,
         config: &UpstreamKeepaliveConfig,
     ) -> Option<ProxyV2Connection> {
-        self.take_http2_for_matching(worker, upstream, config, |entry| entry == key)
+        self.take_http2_for_matching(worker, upstream_id, config, |entry| entry == key)
     }
 
     pub(super) fn take_http2_for_matching<F>(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         matches: F,
     ) -> Option<ProxyV2Connection>
     where
         F: Fn(&UpstreamPoolKey) -> bool,
     {
-        match self.take_pooled_matching(worker, upstream, config, false, matches)? {
+        match self.take_pooled_matching(worker, upstream_id, config, false, matches)? {
             PooledUpstreamConnection::Http2(connection) => Some(connection),
             PooledUpstreamConnection::Http1(_) => None,
         }
@@ -495,7 +443,7 @@ impl UpstreamKeepalivePool {
     fn take_pooled_matching<F>(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         skip_fresh_probe: bool,
         matches: F,
@@ -515,11 +463,11 @@ impl UpstreamKeepalivePool {
             } else {
                 (start_slot + offset) % slots
             };
-            let shard_index = upstream_keepalive_shard(upstream, worker, slot);
+            let shard_index = upstream_keepalive_shard(upstream_id, worker, slot);
             loop {
                 let (candidate, fresh_http1, retired) = {
                     let mut pools = lock_upstream_shard(&self.shards[shard_index]);
-                    let Some(entries) = pools.get_mut(worker, slot, upstream) else {
+                    let Some(entries) = pools.get_mut(worker, slot, upstream_id) else {
                         break;
                     };
                     if entries.is_empty() {
@@ -572,43 +520,43 @@ impl UpstreamKeepalivePool {
     #[cfg(test)]
     pub(super) fn put(
         &self,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         connection: UpstreamConnection,
     ) {
-        self.put_for(0, upstream, config, connection);
+        self.put_for(0, upstream_id, config, connection);
     }
 
     pub(super) fn put_for(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         connection: UpstreamConnection,
     ) {
-        self.put_pooled(worker, upstream, config, connection.into());
+        self.put_pooled(worker, upstream_id, config, connection.into());
     }
 
     #[cfg(test)]
     pub(super) fn put_http2(
         &self,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         connection: ProxyV2Connection,
     ) {
-        self.put_http2_for(0, upstream, config, connection);
+        self.put_http2_for(0, upstream_id, config, connection);
     }
 
     pub(super) fn put_http2_for(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         connection: ProxyV2Connection,
     ) {
         self.put_pooled(
             worker,
-            upstream,
+            upstream_id,
             config,
             PooledUpstreamConnection::Http2(connection),
         );
@@ -617,7 +565,7 @@ impl UpstreamKeepalivePool {
     fn put_pooled(
         &self,
         worker: usize,
-        upstream: &str,
+        upstream_id: usize,
         config: &UpstreamKeepaliveConfig,
         mut connection: PooledUpstreamConnection,
     ) {
@@ -635,13 +583,13 @@ impl UpstreamKeepalivePool {
         }
         let slots = self.slots_for_worker(worker);
         let slot = self.current_slot(slots);
-        let shard_index = upstream_keepalive_shard(upstream, worker, slot);
+        let shard_index = upstream_keepalive_shard(upstream_id, worker, slot);
         let retired = {
             let mut pools = lock_upstream_shard(&self.shards[shard_index]);
             if connection.key().generation != self.generation() {
                 return;
             }
-            let entries = pools.get_or_insert(worker, slot, upstream);
+            let entries = pools.get_or_insert(worker, slot, upstream_id);
             let mut retired = None;
             while entries.back().is_some_and(|entry| {
                 now.saturating_duration_since(entry.idle_since()) >= config.timeout
@@ -671,17 +619,17 @@ impl UpstreamKeepalivePool {
     }
 
     #[cfg(test)]
-    pub(super) fn len(&self, upstream: &str) -> usize {
+    pub(super) fn len(&self, upstream_id: usize) -> usize {
         self.shards
             .iter()
-            .map(|shard| lock_upstream_shard(shard).count_for_upstream(upstream))
+            .map(|shard| lock_upstream_shard(shard).count_for_upstream(upstream_id))
             .sum()
     }
 
     #[cfg(test)]
-    pub(super) fn push_for_test(&self, upstream: &str, connection: PooledUpstreamConnection) {
-        lock_upstream_shard(&self.shards[upstream_keepalive_shard(upstream, 0, 0)])
-            .get_or_insert(0, 0, upstream)
+    pub(super) fn push_for_test(&self, upstream_id: usize, connection: PooledUpstreamConnection) {
+        lock_upstream_shard(&self.shards[upstream_keepalive_shard(upstream_id, 0, 0)])
+            .get_or_insert(0, 0, upstream_id)
             .push_front(connection);
     }
 }
@@ -765,7 +713,7 @@ pub(super) struct ResolvedUpstreamTarget {
 
 #[derive(Debug, Clone)]
 pub(super) struct UpstreamKeepaliveContext {
-    pub(super) name: Arc<str>,
+    pub(super) upstream_id: usize,
     pub(super) config: UpstreamKeepaliveConfig,
 }
 
@@ -881,7 +829,7 @@ mod pool_shard_tests {
         let pool_w0 = Arc::clone(&pool);
         let cfg_w0 = config.clone();
         std::thread::spawn(move || {
-            pool_w0.put_for(0, "backend", &cfg_w0, conn1);
+            pool_w0.put_for(0, 0, &cfg_w0, conn1);
         })
         .join()
         .unwrap();
@@ -889,25 +837,30 @@ mod pool_shard_tests {
         let pool_w0b = Arc::clone(&pool);
         let cfg_w0b = config.clone();
         std::thread::spawn(move || {
-            pool_w0b.put_for(0, "backend", &cfg_w0b, conn2);
+            pool_w0b.put_for(0, 0, &cfg_w0b, conn2);
         })
         .join()
         .unwrap();
 
-        assert_eq!(pool.len("backend"), 2);
+        assert_eq!(pool.len(0), 2);
+        assert_eq!(pool.len(1), 0);
 
-        // Worker 1 must NOT see worker 0's cached connections.
+        // Worker 1 and distinct upstream IDs must NOT see worker 0 / upstream 0's cached connections.
         assert!(
-            pool.take_for(1, "backend", &key, &config).is_none(),
+            pool.take_for(1, 0, &key, &config).is_none(),
             "worker 1 must remain isolated from worker 0"
+        );
+        assert!(
+            pool.take_for(0, 1, &key, &config).is_none(),
+            "distinct upstream_id must remain isolated"
         );
 
         // Worker 0 can drain both connections even from a single thread via sibling-slot stealing.
         let mut taken = 0;
-        while pool.take_for(0, "backend", &key, &config).is_some() {
+        while pool.take_for(0, 0, &key, &config).is_some() {
             taken += 1;
         }
         assert_eq!(taken, 2);
-        assert_eq!(pool.len("backend"), 0);
+        assert_eq!(pool.len(0), 0);
     }
 }

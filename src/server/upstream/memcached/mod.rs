@@ -72,7 +72,7 @@ pub(in crate::server) async fn memcached_request(
                 if let (Some(keepalive), Some(connection)) = (keepalive.as_ref(), reusable) {
                     variables.upstream_keepalive().put_for(
                         variables.upstream_keepalive_worker,
-                        &keepalive.name,
+                        keepalive.upstream_id,
                         &keepalive.config,
                         connection,
                     );
@@ -127,7 +127,7 @@ async fn memcached_attempt(
     let mut connection = match keepalive {
         Some(keepalive) => variables.upstream_keepalive().take_for(
             variables.upstream_keepalive_worker,
-            &keepalive.name,
+            keepalive.upstream_id,
             &pool_key,
             &keepalive.config,
         ),

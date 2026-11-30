@@ -29,7 +29,7 @@ impl H2StreamingPolicy<'_> {
 pub(in crate::server) struct H2ExchangeOptions<'a> {
     pub(in crate::server) send_timeout: Duration,
     pub(in crate::server) read_timeout: Duration,
-    pub(in crate::server) buffer_policy: UpstreamBodyBufferPolicy,
+    pub(in crate::server) buffer_policy: UpstreamBodyBufferPolicy<'a>,
     pub(in crate::server) limit_rate: u64,
     pub(in crate::server) streaming: Option<H2StreamingPolicy<'a>>,
 }

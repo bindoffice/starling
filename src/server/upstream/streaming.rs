@@ -131,7 +131,7 @@ pub(super) fn return_stream_connection(
             created,
             idle_since,
             requests,
-            read_sleep: None,
+            read_sleep: PooledSleepSlot::default(),
             head_scratch: Vec::new(),
             response_line_scratch: String::new(),
         });
@@ -314,7 +314,7 @@ pub(super) async fn send_trailers(sender: &StreamSender, trailers: Vec<Header>) 
 }
 
 pub(super) fn spawn_buffered_stream<F>(
-    options: UpstreamBodyBufferOptions,
+    options: UpstreamBodyBufferOptions<'static>,
     length: Option<u64>,
     may_have_trailers: bool,
     producer: impl FnOnce(StreamSender) -> F,

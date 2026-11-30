@@ -61,7 +61,7 @@ pub(in crate::server) fn spawn_prefetched_until_eof_stream(
     prefix: Vec<u8>,
     timeout: Duration,
     rate: Option<ReadRate>,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'static>,
 ) -> ResponseBody {
     spawn_buffered_stream(buffer_options, None, false, move |sender| async move {
         let mut reader = connection.reader;

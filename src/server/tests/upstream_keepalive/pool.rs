@@ -37,51 +37,47 @@ async fn upstream_keepalive_pool_enforces_capacity_and_request_limit() {
     for _ in 0..3 {
         let (client, _server) = tokio::io::duplex(64);
         pool.put(
-            "backend",
+            0,
             &config,
             UpstreamConnection::new(Box::new(client), key.clone()),
         );
     }
-    assert_eq!(pool.len("backend"), 2);
+    assert_eq!(pool.len(0), 2);
 
     let (client, _server) = tokio::io::duplex(64);
     let mut exhausted = UpstreamConnection::new(Box::new(client), key.clone());
     exhausted.requests = config.requests;
-    pool.put("backend", &config, exhausted);
-    assert_eq!(pool.len("backend"), 2);
+    pool.put(0, &config, exhausted);
+    assert_eq!(pool.len(0), 2);
     assert!(
-        pool.take("backend", &key, &config)
+        pool.take(0, &key, &config)
             .is_some_and(|connection| connection.requests < config.requests)
     );
 
     let (client, _server) = tokio::io::duplex(64);
     let mut expired = UpstreamConnection::new(Box::new(client), key.clone());
     expired.idle_since = Instant::now().checked_sub(Duration::from_secs(31)).unwrap();
-    pool.push_for_test("backend", expired.into());
-    while let Some(connection) = pool.take("backend", &key, &config) {
+    pool.push_for_test(0, expired.into());
+    while let Some(connection) = pool.take(0, &key, &config) {
         assert!(connection.idle_since.elapsed() < config.timeout);
     }
-    assert_eq!(pool.len("backend"), 0);
+    assert_eq!(pool.len(0), 0);
 
     config.requests = 0;
     let (client, _server) = tokio::io::duplex(64);
-    pool.put(
-        "backend",
-        &config,
-        UpstreamConnection::new(Box::new(client), key),
-    );
-    assert_eq!(pool.len("backend"), 0);
+    pool.put(0, &config, UpstreamConnection::new(Box::new(client), key));
+    assert_eq!(pool.len(0), 0);
 
     pool.clear();
     config.requests = 1;
     let stale_key = keepalive_test_key(8080);
     let (client, _server) = tokio::io::duplex(64);
     pool.put(
-        "backend",
+        0,
         &config,
         UpstreamConnection::new(Box::new(client), stale_key),
     );
-    assert_eq!(pool.len("backend"), 0);
+    assert_eq!(pool.len(0), 0);
 }
 
 #[tokio::test]
@@ -98,25 +94,25 @@ async fn upstream_keepalive_pool_isolates_worker_shards() {
     let (client, _server) = tokio::io::duplex(64);
     pool.put_for(
         1,
-        "backend",
+        0,
         &config,
         UpstreamConnection::new(Box::new(client), key.clone()),
     );
-    assert!(pool.take_for(2, "backend", &key, &config).is_none());
-    assert!(pool.take_for(1, "backend", &key, &config).is_some());
+    assert!(pool.take_for(2, 0, &key, &config).is_none());
+    assert!(pool.take_for(1, 0, &key, &config).is_some());
 
     for worker in 1..=2 {
         let (client, _server) = tokio::io::duplex(64);
         pool.put_for(
             worker,
-            "backend",
+            0,
             &config,
             UpstreamConnection::new(Box::new(client), key.clone()),
         );
     }
-    assert_eq!(pool.len("backend"), 2);
+    assert_eq!(pool.len(0), 2);
     pool.clear();
-    assert_eq!(pool.len("backend"), 0);
+    assert_eq!(pool.len(0), 0);
 }
 
 #[tokio::test]
@@ -133,13 +129,13 @@ async fn upstream_keepalive_time_applies_when_returning_a_connection() {
     let (client, _server) = tokio::io::duplex(64);
     let mut connection = UpstreamConnection::new(Box::new(client), key.clone());
     connection.created = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
-    pool.push_for_test("backend", connection.into());
+    pool.push_for_test(0, connection.into());
 
     let connection = pool
-        .take("backend", &key, &config)
+        .take(0, &key, &config)
         .expect("a previously pooled connection should be reusable once");
-    pool.put("backend", &config, connection);
-    assert_eq!(pool.len("backend"), 0);
+    pool.put(0, &config, connection);
+    assert_eq!(pool.len(0), 0);
 }
 
 #[tokio::test]

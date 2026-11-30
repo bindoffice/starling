@@ -135,7 +135,7 @@ pub(in crate::server) async fn fastcgi_request(
                 if let (Some(keepalive), Some(connection)) = (keepalive.as_ref(), reusable) {
                     variables.upstream_keepalive().put_for(
                         variables.upstream_keepalive_worker,
-                        &keepalive.name,
+                        keepalive.upstream_id,
                         &keepalive.config,
                         connection,
                     );
@@ -230,7 +230,7 @@ pub(in crate::server) async fn fastcgi_attempt(
     let mut connection = match keepalive {
         Some(keepalive) => variables.upstream_keepalive().take_for(
             variables.upstream_keepalive_worker,
-            &keepalive.name,
+            keepalive.upstream_id,
             &key,
             &keepalive.config,
         ),
@@ -364,7 +364,7 @@ async fn fastcgi_exchange_connection(
                         context.fastcgi_read_timeout,
                         variables.upstream_keepalive_worker,
                         variables.upstream_keepalive().clone(),
-                        keepalive.name.clone(),
+                        keepalive.upstream_id,
                         keepalive.config.clone(),
                     );
                 }
@@ -396,7 +396,7 @@ fn spawn_fastcgi_keepalive_drain(
     read_timeout: Duration,
     worker: usize,
     pool: Arc<UpstreamKeepalivePool>,
-    upstream: Arc<str>,
+    upstream_id: usize,
     config: UpstreamKeepaliveConfig,
 ) {
     tokio::spawn(async move {
@@ -404,7 +404,7 @@ fn spawn_fastcgi_keepalive_drain(
             match read_fastcgi_record_with_timeout(&mut connection.reader, read_timeout).await {
                 Ok(record) if record.record_type == FCGI_END_REQUEST => {
                     if connection.reader.buffer().is_empty() {
-                        pool.put_for(worker, &upstream, &config, connection);
+                        pool.put_for(worker, upstream_id, &config, connection);
                     }
                     return;
                 }

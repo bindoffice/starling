@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::TempPathConfig;
+use crate::config::TempPath;
 
 mod basics;
 mod busy_cap;
@@ -12,13 +12,13 @@ fn options(
     memory: usize,
     temp: u64,
     write: usize,
-) -> UpstreamBodyBufferOptions {
+) -> UpstreamBodyBufferOptions<'static> {
     UpstreamBodyBufferOptions {
         memory_limit: memory,
         busy_limit: usize::MAX,
         buffer_count: 1,
         buffer_size: memory.max(write).max(1),
-        temp_path: Some(TempPathConfig::new(directory)),
+        temp_path: Some(TempPath::new(directory)),
         max_temp_file_size: temp,
         write_size: write,
     }
@@ -30,7 +30,7 @@ fn options_with_busy(
     temp: u64,
     write: usize,
     busy: usize,
-) -> UpstreamBodyBufferOptions {
+) -> UpstreamBodyBufferOptions<'static> {
     let mut options = options(directory, memory, temp, write);
     options.busy_limit = busy;
     options

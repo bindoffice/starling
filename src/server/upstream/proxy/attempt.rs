@@ -44,7 +44,7 @@ pub(super) async fn proxy_attempt(
             (Some(keepalive), Some(key)) => {
                 variables.upstream_keepalive().take_for_matching_with_probe(
                     variables.upstream_keepalive_worker,
-                    &keepalive.name,
+                    keepalive.upstream_id,
                     &keepalive.config,
                     skip_fresh_probe,
                     |entry| key.matches(entry),
@@ -129,7 +129,7 @@ pub(super) async fn proxy_attempt(
                 ) =>
             {
                 Some(ReusableUpstreamConnection::Http1 {
-                    upstream: keepalive.name.clone(),
+                    upstream_id: keepalive.upstream_id,
                     config: keepalive.config.clone(),
                     connection,
                 })
@@ -162,7 +162,7 @@ pub(super) async fn proxy_attempt(
                 (Some(keepalive), Some(key)) => {
                     variables.upstream_keepalive().take_http2_for_matching(
                         variables.upstream_keepalive_worker,
-                        &keepalive.name,
+                        keepalive.upstream_id,
                         &keepalive.config,
                         |entry| key.matches(entry),
                     )
@@ -197,7 +197,7 @@ pub(super) async fn proxy_attempt(
             let reusable = match keepalive {
                 Some(keepalive) if connection.idle_is_open() => {
                     Some(ReusableUpstreamConnection::Http2 {
-                        upstream: keepalive.name.clone(),
+                        upstream_id: keepalive.upstream_id,
                         config: keepalive.config.clone(),
                         connection,
                     })
@@ -215,7 +215,7 @@ pub(super) async fn proxy_attempt(
                 (Some(keepalive), Some(key)) => {
                     variables.upstream_keepalive().take_for_matching_with_probe(
                         variables.upstream_keepalive_worker,
-                        &keepalive.name,
+                        keepalive.upstream_id,
                         &keepalive.config,
                         skip_fresh_probe,
                         |entry| key.matches(entry),
@@ -273,7 +273,7 @@ pub(super) async fn proxy_attempt(
                     if can_reuse_proxy_connection(&response, &outgoing, version) =>
                 {
                     Some(ReusableUpstreamConnection::Http1 {
-                        upstream: keepalive.name.clone(),
+                        upstream_id: keepalive.upstream_id,
                         config: keepalive.config.clone(),
                         connection,
                     })
@@ -295,7 +295,7 @@ pub(super) async fn proxy_attempt(
             receiver,
             variables.upstream_keepalive_worker,
             variables.upstream_keepalive().clone(),
-            keepalive.name.clone(),
+            keepalive.upstream_id,
             keepalive.config.clone(),
         );
     }

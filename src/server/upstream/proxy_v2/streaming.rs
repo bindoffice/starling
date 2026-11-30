@@ -28,7 +28,7 @@ pub(super) fn spawn_prefetched_h2_body_stream(
     length: Option<u64>,
     read_timeout: Duration,
     driver: ProxyV2DriverGuard,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'static>,
 ) -> ResponseBody {
     spawn_buffered_stream(buffer_options, length, true, move |sender| async move {
         let _driver = driver;

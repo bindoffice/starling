@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::config::TempPathConfig;
+use crate::config::TempPathRef;
 
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
@@ -35,15 +35,16 @@ impl Drop for TempFileGuard {
     }
 }
 
-pub(crate) fn create_temp_file(
-    temp_path: &TempPathConfig,
+pub(crate) fn create_temp_file<'a>(
+    temp_path: impl Into<TempPathRef<'a>>,
     label: &str,
 ) -> io::Result<(PathBuf, std::fs::File)> {
+    let temp_path = temp_path.into();
     for _ in 0..1024 {
         let id = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
         let name = temp_file_name(id);
         let path = hashed_temp_path(temp_path, &name);
-        let parent = path.parent().unwrap_or(&temp_path.path);
+        let parent = path.parent().unwrap_or(temp_path.path);
 
         let mut options = std::fs::OpenOptions::new();
         options.write(true).read(true).create_new(true);
@@ -88,8 +89,8 @@ pub(crate) fn temp_file_owner(name: &std::ffi::OsStr) -> Option<u32> {
     pid.parse().ok()
 }
 
-fn hashed_temp_path(temp_path: &TempPathConfig, name: &str) -> PathBuf {
-    let mut path = temp_path.path.clone();
+fn hashed_temp_path(temp_path: TempPathRef<'_>, name: &str) -> PathBuf {
+    let mut path = temp_path.path.to_path_buf();
     let mut end = name.len();
     for level in temp_path.levels {
         if level == 0 || end < level {

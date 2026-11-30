@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct UpstreamConfig {
+    pub id: usize,
     pub name: Arc<str>,
     pub servers: Vec<UpstreamServer>,
     pub method: UpstreamMethod,

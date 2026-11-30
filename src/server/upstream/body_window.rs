@@ -17,7 +17,7 @@ use capacity::{CapacityState, FileExtent, mark_busy, release_file_extent};
 pub(super) use stream::spawn_windowed_body;
 
 pub(super) struct BodyWindow {
-    options: UpstreamBodyBufferOptions,
+    options: UpstreamBodyBufferOptions<'static>,
     state: Mutex<WindowState>,
     capacity: Arc<StdMutex<CapacityState>>,
     changed: Arc<Notify>,
@@ -87,7 +87,7 @@ impl Drop for GuardedData {
 }
 
 impl BodyWindow {
-    pub(super) fn new(options: UpstreamBodyBufferOptions) -> Self {
+    pub(super) fn new(options: UpstreamBodyBufferOptions<'static>) -> Self {
         Self {
             options,
             state: Mutex::new(WindowState {
@@ -375,7 +375,7 @@ impl BodyWindow {
 }
 
 async fn prepare_spill(
-    options: &UpstreamBodyBufferOptions,
+    options: &UpstreamBodyBufferOptions<'_>,
     state: &mut WindowState,
 ) -> io::Result<tokio::fs::File> {
     if state.spill.is_none() {

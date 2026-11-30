@@ -26,7 +26,7 @@ impl CapacityState {
         &mut self,
         temp_room: u64,
         remaining: usize,
-        options: &UpstreamBodyBufferOptions,
+        options: &UpstreamBodyBufferOptions<'_>,
     ) -> FileAllocation {
         let requested = usize::try_from(temp_room)
             .unwrap_or(usize::MAX)
@@ -82,7 +82,7 @@ pub(super) fn release_file_extent(capacity: &mut CapacityState, extent: FileExte
     coalesce_free_file_extents(&mut capacity.free_file_extents);
 }
 
-pub(super) fn file_chunk_limit(options: &UpstreamBodyBufferOptions) -> usize {
+pub(super) fn file_chunk_limit(options: &UpstreamBodyBufferOptions<'_>) -> usize {
     let write_size = options.write_size.max(1);
     if options.busy_limit == 0 {
         write_size

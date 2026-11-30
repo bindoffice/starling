@@ -2,12 +2,12 @@ use super::*;
 
 pub(in crate::server) enum ReusableUpstreamConnection {
     Http1 {
-        upstream: Arc<str>,
+        upstream_id: usize,
         config: UpstreamKeepaliveConfig,
         connection: UpstreamConnection,
     },
     Http2 {
-        upstream: Arc<str>,
+        upstream_id: usize,
         config: UpstreamKeepaliveConfig,
         connection: ProxyV2Connection,
     },

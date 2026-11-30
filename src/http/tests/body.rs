@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::{ServerTokens, TempPathConfig};
+use crate::config::{ServerTokens, TempPath};
 use bytes::Bytes;
 
 #[tokio::test]
@@ -92,7 +92,7 @@ async fn spills_upstream_bodies_to_a_temp_file_and_cleans_them_up() {
         busy_limit: usize::MAX,
         buffer_count: 1,
         buffer_size: 4,
-        temp_path: Some(TempPathConfig::new(temp_dir.clone())),
+        temp_path: Some(TempPath::new(temp_dir.clone())),
         max_temp_file_size: 32,
         write_size: 2,
     };
@@ -134,7 +134,7 @@ async fn rejects_upstream_bodies_over_the_temp_file_limit() {
         busy_limit: usize::MAX,
         buffer_count: 1,
         buffer_size: 4,
-        temp_path: Some(TempPathConfig::new(temp_dir.clone())),
+        temp_path: Some(TempPath::new(temp_dir.clone())),
         max_temp_file_size: 4,
         write_size: 2,
     };

@@ -5,7 +5,7 @@ pub(in crate::server) struct FastCgiResponseReadOptions<'a> {
     pub(in crate::server) catch_stderr: &'a [String],
     pub(in crate::server) limit_rate: u64,
     pub(in crate::server) max_header_bytes: usize,
-    pub(in crate::server) buffer_policy: UpstreamBodyBufferPolicy,
+    pub(in crate::server) buffer_policy: UpstreamBodyBufferPolicy<'a>,
     pub(in crate::server) streaming: Option<&'a GatewayStreamingPolicy<'a>>,
     pub(in crate::server) context: &'a EffectiveConfig,
     pub(in crate::server) read_timeout: Duration,
@@ -122,7 +122,7 @@ async fn read_buffered_fastcgi_response<R>(
     catch_stderr: &[String],
     limit_rate: u64,
     read_timeout: Duration,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<GatewayResponseRead<R>>
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -138,7 +138,7 @@ where
             catch_stderr,
             read_timeout,
             limit_rate,
-            buffered_options,
+            buffered_options.into_owned(),
         );
         return Ok(GatewayResponseRead::Streamed(
             start.head.into_response(body, None)?,
@@ -165,7 +165,7 @@ where
                 catch_stderr,
                 read_timeout,
                 limit_rate,
-                buffered_options,
+                buffered_options.into_owned(),
             );
             return Ok(GatewayResponseRead::Streamed(
                 start.head.into_response(body, None)?,
@@ -226,7 +226,7 @@ async fn finish_fastcgi_response<R>(
     catch_stderr: &[String],
     limit_rate: u64,
     read_timeout: Duration,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<(Response, bool)>
 where
     R: AsyncRead + Unpin,
@@ -325,7 +325,7 @@ fn spawn_buffered_fastcgi_body_stream<R>(
     catch_stderr: &[String],
     read_timeout: Duration,
     limit_rate: u64,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'static>,
 ) -> ResponseBody
 where
     R: AsyncRead + Unpin + Send + 'static,

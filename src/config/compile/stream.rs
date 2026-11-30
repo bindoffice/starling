@@ -55,7 +55,8 @@ pub(super) fn compile_stream(directive: &Directive, prefix: &Path) -> ConfigResu
         match child.name.as_str() {
             "upstream" => {
                 require_block(child)?;
-                let upstream = compile_upstream(child, UpstreamContext::Stream)?;
+                let upstream_id = upstreams.len();
+                let upstream = compile_upstream(child, UpstreamContext::Stream, upstream_id)?;
                 let name = upstream.name.to_string();
                 if upstreams.insert(name, upstream).is_some() {
                     return Err(ConfigError::at(

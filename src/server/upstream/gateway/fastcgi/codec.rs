@@ -70,7 +70,7 @@ pub(in crate::server) async fn read_fastcgi_response_with_policy<R: AsyncRead + 
     catch_stderr: &[String],
     limit_rate: u64,
     max_header_bytes: usize,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<(Response, bool)> {
     let mut decoder = CgiResponseDecoder::with_policy(max_header_bytes, buffer_policy);
     let mut read_rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));

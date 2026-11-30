@@ -16,7 +16,7 @@ pub(in crate::server) async fn read_cgi_stream_with_policy<R: AsyncRead + Unpin>
     reader: &mut R,
     limit_rate: u64,
     max_header_bytes: usize,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<Response> {
     let start = read_cgi_head(reader, max_header_bytes, Duration::ZERO).await?;
     finish_cgi_response(reader, start, limit_rate, buffer_policy, Duration::ZERO)
@@ -47,7 +47,7 @@ pub(in crate::server) async fn finish_cgi_response<R: AsyncRead + Unpin>(
     reader: &mut R,
     start: CgiHeadStart,
     limit_rate: u64,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
     read_timeout: Duration,
 ) -> io::Result<(Response, bool)> {
     let mut reader = TimedReader::new(reader, read_timeout);

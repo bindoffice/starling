@@ -204,7 +204,7 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             } else {
                 connection_stats.set_reading();
                 let mut timed_reader =
-                    TimedReader::with_sleep(reader, header_timeout, header_sleep.take());
+                    TimedReader::for_buf_reader(reader, header_timeout, header_sleep.take());
                 let head = read_request_head_with_limits_and_buffers(
                     &mut timed_reader,
                     header_limits,
@@ -604,6 +604,12 @@ pub(in crate::server) async fn handle_io_with_shutdown<S>(
             outcome.keepalive_timeout,
             outcome.keepalive_min_timeout,
         ));
+    }
+    for sleep in [keepalive_sleep, header_sleep, abort_sleep, write_sleep]
+        .into_iter()
+        .flatten()
+    {
+        return_pooled_sleep(sleep);
     }
     close_http1_body(&mut body_task).await;
     if timed_out && close_config.reset_timedout_connection {

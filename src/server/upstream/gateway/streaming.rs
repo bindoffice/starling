@@ -30,7 +30,7 @@ pub(in crate::server) async fn read_cgi_response<R>(
     mut reader: R,
     limit_rate: u64,
     max_header_bytes: usize,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
     streaming: Option<&GatewayStreamingPolicy<'_>>,
     context: &EffectiveConfig,
     read_timeout: Duration,
@@ -126,7 +126,7 @@ async fn read_buffered_cgi_response<R>(
     threshold: usize,
     limit_rate: u64,
     read_timeout: Duration,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<GatewayResponseRead<R>>
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -155,7 +155,7 @@ where
             length,
             read_timeout,
             limit_rate,
-            buffered_options,
+            buffered_options.into_owned(),
         );
         return Ok(GatewayResponseRead::Streamed(
             start.head.into_response(body, None)?,
@@ -171,7 +171,7 @@ where
                 length,
                 read_timeout,
                 limit_rate,
-                buffered_options,
+                buffered_options.into_owned(),
             );
             return Ok(GatewayResponseRead::Streamed(
                 start.head.into_response(body, None)?,
@@ -259,7 +259,7 @@ fn spawn_buffered_cgi_body_stream<R>(
     length: Option<u64>,
     read_timeout: Duration,
     limit_rate: u64,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'static>,
 ) -> ResponseBody
 where
     R: AsyncRead + Unpin + Send + 'static,

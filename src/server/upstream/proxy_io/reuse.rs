@@ -118,12 +118,12 @@ pub(in crate::server) fn spawn_stream_connection_reuse(
     receiver: tokio::sync::oneshot::Receiver<UpstreamConnection>,
     worker: usize,
     pool: Arc<UpstreamKeepalivePool>,
-    upstream: Arc<str>,
+    upstream_id: usize,
     config: UpstreamKeepaliveConfig,
 ) {
     tokio::spawn(async move {
         if let Ok(connection) = receiver.await {
-            pool.put_for(worker, &upstream, &config, connection);
+            pool.put_for(worker, upstream_id, &config, connection);
         }
     });
 }

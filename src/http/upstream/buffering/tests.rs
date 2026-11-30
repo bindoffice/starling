@@ -66,7 +66,10 @@ fn policy_switches_between_configured_memory_and_unbuffered_modes() {
     let buffered = policy.options_for_headers(&[header("yes")]);
     assert_eq!(buffered.memory_limit, 8192);
     assert_eq!(buffered.busy_limit, 8192);
-    assert!(buffered.temp_path.is_some());
+    assert!(matches!(
+        buffered.temp_path.as_ref().map(|path| &path.path),
+        Some(std::borrow::Cow::Borrowed(path)) if *path == config.temp_path.path.as_path()
+    ));
 
     let ignored =
         UpstreamBodyBufferPolicy::upstream(&config, false).options_for_headers(&[header("yes")]);

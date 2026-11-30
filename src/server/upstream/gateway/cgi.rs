@@ -2,18 +2,18 @@ use super::*;
 use crate::config::UpstreamBufferingConfig;
 
 #[cfg(test)]
-pub(in crate::server) struct CgiResponseDecoder {
+pub(in crate::server) struct CgiResponseDecoder<'a> {
     head_decoder: CgiHeadDecoder,
     head: Option<CgiHead>,
-    body: Option<BodyBuffer>,
-    policy: UpstreamBodyBufferPolicy,
+    body: Option<BodyBuffer<'a>>,
+    policy: UpstreamBodyBufferPolicy<'a>,
 }
 
 #[cfg(test)]
-impl CgiResponseDecoder {
+impl<'a> CgiResponseDecoder<'a> {
     pub(in crate::server) fn with_policy(
         max_header_bytes: usize,
-        policy: UpstreamBodyBufferPolicy,
+        policy: UpstreamBodyBufferPolicy<'a>,
     ) -> Self {
         Self {
             head_decoder: CgiHeadDecoder::new(max_header_bytes),

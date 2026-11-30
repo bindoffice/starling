@@ -66,7 +66,7 @@ pub(in crate::server) fn spawn_prefetched_content_length_stream(
     length: u64,
     timeout: Duration,
     rate: Option<ReadRate>,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'static>,
     reuse: Option<tokio::sync::oneshot::Sender<UpstreamConnection>>,
 ) -> ResponseBody {
     let UpstreamConnection {

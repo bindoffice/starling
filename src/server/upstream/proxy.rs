@@ -42,8 +42,8 @@ pub(in crate::server) async fn proxy_request(
     let keepalive = proxy.upstream.as_ref().and_then(|name| {
         let upstream = http.upstreams.get(name)?;
         let config = upstream.keepalive.clone()?;
-        (config.max_cached != 0).then(|| UpstreamKeepaliveContext {
-            name: upstream.name.clone(),
+        (config.max_cached != 0).then_some(UpstreamKeepaliveContext {
+            upstream_id: upstream.id,
             config,
         })
     });
@@ -231,25 +231,25 @@ pub(in crate::server) async fn proxy_request(
                 if let Some(reusable) = result.reusable {
                     match reusable {
                         ReusableUpstreamConnection::Http1 {
-                            upstream,
+                            upstream_id,
                             config,
                             connection,
                         } => {
                             variables.upstream_keepalive().put_for(
                                 variables.upstream_keepalive_worker,
-                                &upstream,
+                                upstream_id,
                                 &config,
                                 connection,
                             );
                         }
                         ReusableUpstreamConnection::Http2 {
-                            upstream,
+                            upstream_id,
                             config,
                             connection,
                         } => {
                             variables.upstream_keepalive().put_http2_for(
                                 variables.upstream_keepalive_worker,
-                                &upstream,
+                                upstream_id,
                                 &config,
                                 connection,
                             );

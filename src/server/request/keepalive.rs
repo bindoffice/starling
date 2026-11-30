@@ -109,12 +109,23 @@ where
                 Some(sleep) => {
                     // Keep the existing timer-wheel entry untouched on active
                     // keepalive connections unless the timeout shortened.
-                    if sleep.deadline() > target {
+                    if sleep.deadline() > target || sleep.is_elapsed() {
                         sleep.as_mut().reset(target);
                     }
                     sleep
                 }
-                None => sleep_slot.insert(Box::pin(tokio::time::sleep_until(target))),
+                None => {
+                    let sleep = match take_pooled_sleep() {
+                        Some(mut sleep) => {
+                            if sleep.deadline() > target || sleep.is_elapsed() {
+                                sleep.as_mut().reset(target);
+                            }
+                            sleep
+                        }
+                        None => Box::pin(tokio::time::sleep_until(target)),
+                    };
+                    sleep_slot.insert(sleep)
+                }
             };
             if std::future::Future::poll(sleep.as_mut(), cx).is_pending() {
                 return std::task::Poll::Pending;

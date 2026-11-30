@@ -88,8 +88,8 @@ pub(in crate::server) fn gateway_keepalive_context(
 ) -> Option<UpstreamKeepaliveContext> {
     let upstream = http.upstreams.get(raw)?;
     let config = upstream.keepalive.clone()?;
-    (config.max_cached != 0).then(|| UpstreamKeepaliveContext {
-        name: upstream.name.clone(),
+    (config.max_cached != 0).then_some(UpstreamKeepaliveContext {
+        upstream_id: upstream.id,
         config,
     })
 }

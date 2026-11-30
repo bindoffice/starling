@@ -12,7 +12,7 @@ const DIRECT_MEMORY_READ_LIMIT: u64 = 64 * 1024;
 pub(super) async fn read_content_length_body<R: AsyncReadExt + Unpin>(
     reader: &mut R,
     length: u64,
-    body: &mut BodyBuffer,
+    body: &mut BodyBuffer<'_>,
     mut rate: Option<&mut ReadRate>,
 ) -> io::Result<()> {
     if length == 0 {
@@ -40,7 +40,7 @@ pub(super) async fn read_content_length_body<R: AsyncReadExt + Unpin>(
 
 pub(super) async fn read_to_end_body<R: AsyncReadExt + Unpin>(
     reader: &mut R,
-    body: &mut BodyBuffer,
+    body: &mut BodyBuffer<'_>,
     mut rate: Option<&mut ReadRate>,
 ) -> io::Result<()> {
     let mut buffer = PooledBuffer::acquire(READ_CHUNK_SIZE);
@@ -58,7 +58,7 @@ pub(super) async fn read_to_end_body<R: AsyncReadExt + Unpin>(
 
 pub(super) async fn read_chunked_body<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
-    body: &mut BodyBuffer,
+    body: &mut BodyBuffer<'_>,
     mut rate: Option<&mut ReadRate>,
 ) -> io::Result<Vec<Header>> {
     let mut line = String::new();

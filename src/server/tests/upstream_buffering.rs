@@ -1,6 +1,6 @@
 use super::support::*;
 use super::*;
-use crate::config::TempPathConfig;
+use crate::config::TempPath;
 
 #[tokio::test]
 async fn applies_upstream_header_buffer_size_to_proxy_responses() {
@@ -154,7 +154,7 @@ async fn spills_cgi_bodies_to_temp_files_and_cleans_them_up() {
         busy_limit: usize::MAX,
         buffer_count: 1,
         buffer_size: 4,
-        temp_path: Some(TempPathConfig::new(temp_dir.clone())),
+        temp_path: Some(TempPath::new(temp_dir.clone())),
         max_temp_file_size: 64,
         write_size: 2,
     };
@@ -233,7 +233,7 @@ async fn buffers_fastcgi_stdout_across_records() {
         busy_limit: usize::MAX,
         buffer_count: 1,
         buffer_size: 4,
-        temp_path: Some(TempPathConfig::new(temp_dir.clone())),
+        temp_path: Some(TempPath::new(temp_dir.clone())),
         max_temp_file_size: 64,
         write_size: 2,
     };

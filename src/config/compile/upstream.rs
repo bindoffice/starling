@@ -9,6 +9,7 @@ pub(super) enum UpstreamContext {
 pub(super) fn compile_upstream(
     directive: &Directive,
     context: UpstreamContext,
+    id: usize,
 ) -> ConfigResult<UpstreamConfig> {
     let name = Arc::<str>::from(one_arg(directive)?);
     let mut servers = Vec::new();
@@ -229,6 +230,7 @@ pub(super) fn compile_upstream(
         keepalive.timeout = timeout;
     }
     Ok(UpstreamConfig {
+        id,
         name,
         servers,
         method,

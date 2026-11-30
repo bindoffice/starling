@@ -323,6 +323,7 @@ pub(in crate::server) async fn process_named_location(
         .await;
         response = outcome.response;
         context = outcome.context;
+        sync_upstream_response_variables(variables, &response);
     }
     if let Some(redirect) = response.take_upstream_redirect() {
         let mut processed = follow_upstream_redirect(
@@ -349,7 +350,6 @@ pub(in crate::server) async fn process_named_location(
         content.upstream(),
         cache_status_is_hit(&variables.upstream_cache_status),
     );
-    sync_upstream_response_variables(variables, &response);
     Some(Processed {
         response,
         context,

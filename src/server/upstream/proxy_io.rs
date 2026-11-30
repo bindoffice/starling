@@ -216,14 +216,14 @@ async fn read_and_finish_proxy_response(
     let head_result = {
         let sleep = connection.read_sleep.take();
         let mut reader =
-            TimedReader::with_sleep(&mut connection.reader, context.proxy_read_timeout, sleep);
+            TimedReader::for_buf_reader(&mut connection.reader, context.proxy_read_timeout, sleep);
         let result = read_upstream_response_head_with_scratch(
             &mut reader,
             context.proxy_buffering.buffer_size,
             &mut connection.response_line_scratch,
         )
         .await;
-        connection.read_sleep = reader.into_sleep();
+        connection.read_sleep.set(reader.into_sleep());
         result
     };
     let mut head = match head_result {
@@ -329,7 +329,7 @@ async fn read_and_finish_proxy_response(
                     length,
                     context.proxy_read_timeout,
                     rate,
-                    UpstreamBodyBufferOptions::upstream(&context.proxy_buffering),
+                    UpstreamBodyBufferOptions::upstream(&context.proxy_buffering).into_owned(),
                     reuse_tx,
                 );
                 return Ok(ConnectionProxyOutcome {
@@ -386,7 +386,8 @@ async fn read_and_finish_proxy_response(
                             connection,
                             prefetched,
                             context.proxy_read_timeout,
-                            UpstreamBodyBufferOptions::upstream(&context.proxy_buffering),
+                            UpstreamBodyBufferOptions::upstream(&context.proxy_buffering)
+                                .into_owned(),
                             reuse_tx,
                         );
                         return Ok(ConnectionProxyOutcome {
@@ -441,7 +442,8 @@ async fn read_and_finish_proxy_response(
                             prefix,
                             context.proxy_read_timeout,
                             rate,
-                            UpstreamBodyBufferOptions::upstream(&context.proxy_buffering),
+                            UpstreamBodyBufferOptions::upstream(&context.proxy_buffering)
+                                .into_owned(),
                         );
                         return Ok(ConnectionProxyOutcome {
                             response: UpstreamResponse {
@@ -473,11 +475,11 @@ async fn read_and_finish_proxy_response(
         );
         let sleep = connection.read_sleep.take();
         let mut reader =
-            TimedReader::with_sleep(&mut connection.reader, context.proxy_read_timeout, sleep);
+            TimedReader::for_buf_reader(&mut connection.reader, context.proxy_read_timeout, sleep);
         let result =
             read_upstream_response_body_with_options(&mut reader, head, limit_rate, buffer_options)
                 .await;
-        connection.read_sleep = reader.into_sleep();
+        connection.read_sleep.set(reader.into_sleep());
         result.map_err(proxy_failure_from_io)?
     };
     let reusable = connection.reader.buffer().is_empty();

@@ -130,7 +130,7 @@ pub(in crate::server) async fn uwsgi_request(
                 if let (Some(keepalive), Some(connection)) = (keepalive.as_ref(), reusable) {
                     variables.upstream_keepalive().put_for(
                         variables.upstream_keepalive_worker,
-                        &keepalive.name,
+                        keepalive.upstream_id,
                         &keepalive.config,
                         connection,
                     );
@@ -227,7 +227,7 @@ async fn uwsgi_attempt_with_keepalive(
     let mut connection = match keepalive {
         Some(keepalive) => variables.upstream_keepalive().take_for(
             variables.upstream_keepalive_worker,
-            &keepalive.name,
+            keepalive.upstream_id,
             &key,
             &keepalive.config,
         ),

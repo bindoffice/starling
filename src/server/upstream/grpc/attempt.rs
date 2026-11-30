@@ -26,7 +26,7 @@ pub(in crate::server) async fn grpc_attempt(
     let mut connection = match (keepalive, pool_key.as_ref()) {
         (Some(keepalive), Some(key)) => variables.upstream_keepalive().take_http2_for(
             variables.upstream_keepalive_worker,
-            &keepalive.name,
+            keepalive.upstream_id,
             key,
             &keepalive.config,
         ),
@@ -61,7 +61,7 @@ pub(in crate::server) async fn grpc_attempt(
     let reusable = match (keepalive, pool_key) {
         (Some(keepalive), Some(_)) if connection.idle_is_open() => {
             Some(ReusableUpstreamConnection::Http2 {
-                upstream: keepalive.name.clone(),
+                upstream_id: keepalive.upstream_id,
                 config: keepalive.config.clone(),
                 connection,
             })

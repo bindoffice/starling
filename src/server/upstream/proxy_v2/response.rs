@@ -11,7 +11,7 @@ use crate::http::upstream_body_kind;
 pub(super) struct H2ResponseReadOptions<'a> {
     pub(super) parts: http::response::Parts,
     pub(super) early_hints: Vec<Vec<Header>>,
-    pub(super) buffer_policy: UpstreamBodyBufferPolicy,
+    pub(super) buffer_policy: UpstreamBodyBufferPolicy<'a>,
     pub(super) limit_rate: u64,
     pub(super) header_time: Duration,
     pub(super) read_timeout: Duration,
@@ -79,7 +79,7 @@ pub(super) async fn read_h2_response(
                     Some(length),
                     read_timeout,
                     driver,
-                    buffer_options.clone(),
+                    buffer_options.into_owned(),
                 );
                 return Ok((
                     UpstreamResponse {
@@ -121,7 +121,7 @@ pub(super) async fn read_h2_response(
                             None,
                             read_timeout,
                             driver,
-                            buffer_options.clone(),
+                            buffer_options.into_owned(),
                         );
                         return Ok((
                             UpstreamResponse {

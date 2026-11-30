@@ -65,7 +65,7 @@ pub async fn read_upstream_response_timed_with_options<
     reader: &mut R,
     limit_rate: u64,
     max_header_bytes: usize,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'_>,
 ) -> io::Result<(UpstreamResponse, Duration)> {
     read_upstream_response_timed_with_policy(
         reader,
@@ -80,7 +80,7 @@ pub async fn read_upstream_response_timed_with_policy<R: AsyncBufReadExt + Async
     reader: &mut R,
     limit_rate: u64,
     max_header_bytes: usize,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<(UpstreamResponse, Duration)> {
     let head = read_upstream_response_head(reader, max_header_bytes).await?;
     let header_time = head.header_time;
@@ -92,7 +92,7 @@ pub async fn read_upstream_response_body<R: AsyncBufReadExt + AsyncReadExt + Unp
     reader: &mut R,
     head: UpstreamResponseHead,
     limit_rate: u64,
-    buffer_policy: UpstreamBodyBufferPolicy,
+    buffer_policy: UpstreamBodyBufferPolicy<'_>,
 ) -> io::Result<UpstreamResponse> {
     let options = buffer_policy.options_for_headers(&head.headers);
     read_upstream_response_body_with_options(reader, head, limit_rate, options).await
@@ -102,7 +102,7 @@ pub async fn read_upstream_response_body_with_options<R: AsyncBufReadExt + Async
     reader: &mut R,
     head: UpstreamResponseHead,
     limit_rate: u64,
-    options: UpstreamBodyBufferOptions,
+    options: UpstreamBodyBufferOptions<'_>,
 ) -> io::Result<UpstreamResponse> {
     let mut read_rate = (limit_rate != 0).then(|| ReadRate::new(limit_rate));
     let mut body_buffer = BodyBuffer::new(options);

@@ -96,7 +96,8 @@ impl<'a> HttpCompileState<'a> {
             }
             "upstream" => {
                 require_block(child)?;
-                let upstream = compile_upstream(child, UpstreamContext::Http)?;
+                let upstream_id = self.upstreams.len();
+                let upstream = compile_upstream(child, UpstreamContext::Http, upstream_id)?;
                 let name = upstream.name.to_string();
                 if self.upstreams.insert(name, upstream).is_some() {
                     return Err(ConfigError::at(

@@ -115,7 +115,7 @@ fn spawn_memcached_body_stream(
                 if connection.reader.buffer().is_empty()
                     && let Some((worker, pool, keepalive)) = keepalive
                 {
-                    pool.put_for(worker, &keepalive.name, &keepalive.config, connection);
+                    pool.put_for(worker, keepalive.upstream_id, &keepalive.config, connection);
                 }
             }
             Err(err) => {

@@ -7,16 +7,16 @@ pub enum AccelBuffering {
 }
 
 #[derive(Debug, Clone)]
-pub struct UpstreamBodyBufferPolicy {
-    default: UpstreamBodyBufferOptions,
-    buffered: UpstreamBodyBufferOptions,
-    unbuffered: UpstreamBodyBufferOptions,
+pub struct UpstreamBodyBufferPolicy<'a> {
+    default: UpstreamBodyBufferOptions<'a>,
+    buffered: UpstreamBodyBufferOptions<'a>,
+    unbuffered: UpstreamBodyBufferOptions<'a>,
     honor_x_accel_buffering: bool,
 }
 
-impl UpstreamBodyBufferPolicy {
+impl<'a> UpstreamBodyBufferPolicy<'a> {
     pub fn upstream(
-        config: &crate::config::UpstreamBufferingConfig,
+        config: &'a crate::config::UpstreamBufferingConfig,
         honor_x_accel_buffering: bool,
     ) -> Self {
         Self {
@@ -27,7 +27,7 @@ impl UpstreamBodyBufferPolicy {
         }
     }
 
-    pub fn fixed(options: UpstreamBodyBufferOptions) -> Self {
+    pub fn fixed(options: UpstreamBodyBufferOptions<'a>) -> Self {
         Self {
             default: options.clone(),
             buffered: options.clone(),
@@ -36,7 +36,7 @@ impl UpstreamBodyBufferPolicy {
         }
     }
 
-    pub fn options_for_headers(&self, headers: &[Header]) -> UpstreamBodyBufferOptions {
+    pub fn options_for_headers(&self, headers: &[Header]) -> UpstreamBodyBufferOptions<'a> {
         if !self.honor_x_accel_buffering {
             return self.default.clone();
         }

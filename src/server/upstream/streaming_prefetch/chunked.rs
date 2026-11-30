@@ -93,7 +93,7 @@ pub(in crate::server) fn spawn_prefetched_chunked_stream(
     connection: UpstreamConnection,
     prefetched: PrefetchedChunkedStream,
     timeout: Duration,
-    buffer_options: UpstreamBodyBufferOptions,
+    buffer_options: UpstreamBodyBufferOptions<'static>,
     reuse: Option<tokio::sync::oneshot::Sender<UpstreamConnection>>,
 ) -> ResponseBody {
     let UpstreamConnection {
