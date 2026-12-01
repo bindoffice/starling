@@ -7,7 +7,7 @@ Layer 4 (stream) reverse proxying, and mail proxying. It reads Nginx-style
 configuration directly and preserves `nginx`-style command-line flags, PID
 files, signals, and configuration reload behavior.
 
-> Current version: `0.3.0`, under active development. Starling does not aim to
+> Current version: `0.3.1`, under active development. Starling does not aim to
 > cover every Nginx module; before production use, validate your actual
 > configuration with `-t` and run integration tests.
 
@@ -89,7 +89,7 @@ sudo apt-get install musl-tools  # Debian/Ubuntu
 CC_x86_64_unknown_linux_musl=musl-gcc \
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
 cargo build --release --locked --target x86_64-unknown-linux-musl
-scripts/package-release.sh --version 0.3.0 --target x86_64-unknown-linux-musl
+scripts/package-release.sh --version 0.3.1 --target x86_64-unknown-linux-musl
 ```
 
 Run tests:
