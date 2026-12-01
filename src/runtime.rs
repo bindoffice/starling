@@ -216,13 +216,44 @@ pub fn execute(cli: Cli) -> Result<(), String> {
         Logger::new(&config.core.error_logs, &config.prefix)
             .map_err(|err| format!("open() error log failed: {err}"))?,
     );
+    let startup_prefix = config.prefix.clone();
+    let startup_error_logs = config.core.error_logs.clone();
+    let startup_daemon = config.core.daemon;
     let pid_path = config.core.pid.clone();
     let result = start_server(config, logger.clone());
     if let Err(error) = &result {
-        logger.log(LogLevel::Emerg, format!("startup failed: {error}"));
+        let message = format!("startup failed: {error}");
+        logger.log(LogLevel::Emerg, &message);
+        log_daemon_startup_failure(
+            &startup_prefix,
+            &startup_error_logs,
+            startup_daemon,
+            &message,
+        );
     }
     remove_pid(&pid_path);
     result
+}
+
+fn log_daemon_startup_failure(prefix: &Path, targets: &[LogTarget], daemon: bool, message: &str) {
+    if !daemon
+        || targets.iter().any(|target| {
+            matches!(
+                &target.destination,
+                LogDestination::File(_) | LogDestination::Syslog(_)
+            )
+        })
+    {
+        return;
+    }
+
+    let fallback = LogTarget {
+        destination: LogDestination::File(prefix.join("logs/error.log")),
+        level: LogLevel::Emerg,
+    };
+    if let Ok(logger) = Logger::new(&[fallback], prefix) {
+        logger.log(LogLevel::Emerg, message);
+    }
 }
 
 fn log_startup_config_failure(cli: &Cli, error: &str) {
@@ -702,6 +733,31 @@ mod tests {
         assert!(log.contains("[emerg]"), "{log}");
         assert!(log.contains("startup failed"), "{log}");
         assert!(log.contains("unexpected"), "{log}");
+
+        let _ = fs::remove_dir_all(prefix);
+    }
+
+    #[test]
+    fn writes_daemon_startup_failures_to_a_file_when_stderr_is_the_only_log() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let prefix = std::env::temp_dir().join(format!(
+            "starling-runtime-daemon-stderr-failure-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&prefix).unwrap();
+        let targets = [LogTarget {
+            destination: LogDestination::Stderr,
+            level: LogLevel::Notice,
+        }];
+
+        log_daemon_startup_failure(&prefix, &targets, true, "startup failed: bind");
+        let log = fs::read_to_string(prefix.join("logs/error.log")).unwrap();
+        assert!(log.contains("startup failed: bind"), "{log}");
+
+        let foreground_prefix = prefix.join("foreground");
+        fs::create_dir_all(&foreground_prefix).unwrap();
+        log_daemon_startup_failure(&foreground_prefix, &targets, false, "not written");
+        assert!(!foreground_prefix.join("logs/error.log").exists());
 
         let _ = fs::remove_dir_all(prefix);
     }
