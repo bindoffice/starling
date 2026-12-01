@@ -235,5 +235,14 @@ pub fn compile(
     })
 }
 
+pub(crate) fn top_level_error_logs(document: &ConfigDocument, prefix: &Path) -> Vec<LogTarget> {
+    document
+        .directives
+        .iter()
+        .filter(|directive| directive.name == "error_log")
+        .filter_map(|directive| parse_log_target(prefix, directive).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::config::{
     ConfigLoader, LogDestination, LogLevel, LogTarget, RuntimeConfig, WorkerProcesses, compile,
+    top_level_error_logs,
 };
 use crate::logging::Logger;
 use crate::server;
@@ -164,7 +165,15 @@ pub fn execute(cli: Cli) -> Result<(), String> {
         }
     }
 
-    let config = load(&cli)?;
+    let config = match load(&cli) {
+        Ok(config) => config,
+        Err(error) => {
+            if !cli.test && cli.signal.is_none() {
+                log_startup_config_failure(&cli, &error);
+            }
+            return Err(error);
+        }
+    };
     if !cli.quiet {
         print_config_warnings(&config);
     }
@@ -214,6 +223,44 @@ pub fn execute(cli: Cli) -> Result<(), String> {
     }
     remove_pid(&pid_path);
     result
+}
+
+fn log_startup_config_failure(cli: &Cli, error: &str) {
+    let prefix = absolute_path(&cli.prefix);
+    let config_path = resolve_config_path(&cli.config, &prefix);
+    let mut targets = ConfigLoader::new(prefix.clone())
+        .load_with_inline(&config_path, &cli.globals)
+        .map(|document| top_level_error_logs(&document, &prefix))
+        .unwrap_or_default();
+
+    if targets.is_empty() {
+        targets.push(LogTarget {
+            destination: LogDestination::File(prefix.join("logs/error.log")),
+            level: LogLevel::Error,
+        });
+    }
+
+    if let Some(error_log) = &cli.error_log {
+        let destination = if error_log == "stderr" {
+            LogDestination::Stderr
+        } else {
+            LogDestination::File(resolve(&prefix, error_log))
+        };
+        if !targets
+            .iter()
+            .any(|target| target.destination == destination)
+        {
+            let level = targets
+                .first()
+                .map(|target| target.level)
+                .unwrap_or(LogLevel::Error);
+            targets.push(LogTarget { destination, level });
+        }
+    }
+
+    if let Ok(logger) = Logger::new(&targets, &prefix) {
+        logger.log(LogLevel::Emerg, format!("startup failed: {error}"));
+    }
 }
 
 fn start_server(config: RuntimeConfig, logger: Arc<Logger>) -> Result<(), String> {
@@ -588,6 +635,73 @@ mod tests {
         assert!(log.contains("startup failed"), "{log}");
         assert!(log.contains("bind()"), "{log}");
         assert!(!prefix.join("logs/nginx.pid").exists());
+
+        let _ = fs::remove_dir_all(prefix);
+    }
+
+    #[test]
+    fn records_configuration_failures_in_the_configured_error_log() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let prefix = std::env::temp_dir().join(format!(
+            "starling-runtime-config-failure-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(prefix.join("conf")).unwrap();
+        fs::write(
+            prefix.join("conf/nginx.conf"),
+            "daemon off;\n\
+             error_log logs/config-error.log notice;\n\
+             events {}\n\
+             http { unknown_test_directive on; }\n",
+        )
+        .unwrap();
+
+        let cli = Cli {
+            prefix: prefix.clone(),
+            config: PathBuf::from("conf/nginx.conf"),
+            quiet: true,
+            ..Cli::default()
+        };
+        let error = execute(cli).unwrap_err();
+        assert!(error.contains("unknown directive"), "{error}");
+
+        let log = fs::read_to_string(prefix.join("logs/config-error.log")).unwrap();
+        assert!(log.contains("[emerg]"), "{log}");
+        assert!(log.contains("startup failed"), "{log}");
+        assert!(log.contains("unknown directive"), "{log}");
+
+        let _ = fs::remove_dir_all(prefix);
+    }
+
+    #[test]
+    fn records_unparseable_configuration_in_the_default_error_log() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let prefix = std::env::temp_dir().join(format!(
+            "starling-runtime-config-parse-failure-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(prefix.join("conf")).unwrap();
+        fs::write(
+            prefix.join("conf/nginx.conf"),
+            "daemon off;\n\
+             events {}\n\
+             http { broken syntax here }\n",
+        )
+        .unwrap();
+
+        let cli = Cli {
+            prefix: prefix.clone(),
+            config: PathBuf::from("conf/nginx.conf"),
+            quiet: true,
+            ..Cli::default()
+        };
+        let error = execute(cli).unwrap_err();
+        assert!(error.contains("unexpected"), "{error}");
+
+        let log = fs::read_to_string(prefix.join("logs/error.log")).unwrap();
+        assert!(log.contains("[emerg]"), "{log}");
+        assert!(log.contains("startup failed"), "{log}");
+        assert!(log.contains("unexpected"), "{log}");
 
         let _ = fs::remove_dir_all(prefix);
     }
