@@ -218,7 +218,7 @@ Starling 以 Nginx 1.31.9 的配置与运行行为作为主要参考。
 AMD Ryzen 7 9700X（16 逻辑 CPU）、Linux `7.0.0-44-generic`、16 GiB 内存；
 两边均关闭 access log 并服务同一组静态文件。Nginx 使用本机源码构建的
 `1.31.9 + OpenSSL 3.5.5`，同时启用 `--with-http_v2_module` 与
-`--with-http_v3_module`。HTTP/1.1 与 HTTP/2 数据于 2026-11-30 重跑；HTTP/3
+`--with-http_v3_module`。HTTP/1.1 与 HTTP/2 数据于 2026-12-07 重跑；HTTP/3
 数据来自独立的 QUIC 传输栈测试。
 
 可复现命令：
@@ -255,18 +255,18 @@ HTTP/2 小响应使用 64 个连接、每连接 16 个 stream、每轮 50 万请
 
 | 场景 | 实现 | 请求吞吐 (req/s) | 相对 Nginx | p50 (ms) | p99 (ms) | 失败 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| HTTP/1.1 小响应 | Starling | 1,284,275.48 | 90.31% | 0.046 | 0.257 | 0 |
-| HTTP/1.1 小响应 | Nginx 1.31.9 | 1,422,102.93 | 100.00% | 0.046 | 0.105 | 0 |
-| HTTP/1.1 proxy small（keepalive） | Starling | 689,347.58 | 80.58% | 0.129 | 1.340 | 0 |
-| HTTP/1.1 proxy small（keepalive） | Nginx 1.31.9 | 855,491.26 | 100.00% | 0.098 | 1.790 | 0 |
-| HTTP/1.1 8 MiB 下载 | Starling | 6,867.13 | 102.60% | 1.520 | 7.060 | 0 |
-| HTTP/1.1 8 MiB 下载 | Nginx 1.31.9 | 6,692.81 | 100.00% | 1.710 | 5.540 | 0 |
-| HTTP/2 小响应 | Starling | 1,077,895.17 | 121.17% | 0.629 | 2.248 | 0 |
-| HTTP/2 小响应 | Nginx 1.31.9 | 889,606.90 | 100.00% | 0.853 | 1.565 | 0 |
-| HTTP/2 proxy small（keepalive） | Starling | 368,042.16 | 392.59% | 1.503 | 6.945 | 0 |
-| HTTP/2 proxy small（keepalive） | Nginx 1.31.9 | 93,746.28 | 100.00% | 3.166 | 81.471 | 0 |
-| HTTP/2 8 MiB 下载 | Starling | 5,755.95 | 158.40% | 29.591 | 93.111 | 0 |
-| HTTP/2 8 MiB 下载 | Nginx 1.31.9 | 3,633.82 | 100.00% | 43.403 | 112.521 | 0 |
+| HTTP/1.1 小响应 | Starling | 1,270,181.49 | 91.85% | 0.047 | 0.259 | 0 |
+| HTTP/1.1 小响应 | Nginx 1.31.9 | 1,382,862.19 | 100.00% | 0.047 | 0.108 | 0 |
+| HTTP/1.1 proxy small（keepalive） | Starling | 686,129.41 | 82.50% | 0.129 | 1.400 | 0 |
+| HTTP/1.1 proxy small（keepalive） | Nginx 1.31.9 | 831,664.80 | 100.00% | 0.101 | 1.660 | 0 |
+| HTTP/1.1 8 MiB 下载 | Starling | 7,104.07 | 108.23% | 1.650 | 4.880 | 0 |
+| HTTP/1.1 8 MiB 下载 | Nginx 1.31.9 | 6,563.83 | 100.00% | 1.700 | 6.530 | 0 |
+| HTTP/2 小响应 | Starling | 943,282.32 | 113.39% | 0.730 | 1.987 | 0 |
+| HTTP/2 小响应 | Nginx 1.31.9 | 831,923.22 | 100.00% | 0.908 | 1.542 | 0 |
+| HTTP/2 proxy small（keepalive） | Starling | 311,942.01 | 322.07% | 1.744 | 7.901 | 0 |
+| HTTP/2 proxy small（keepalive） | Nginx 1.31.9 | 96,855.98 | 100.00% | 2.312 | 78.008 | 0 |
+| HTTP/2 8 MiB 下载 | Starling | 5,750.29 | 176.63% | 27.557 | 94.204 | 0 |
+| HTTP/2 8 MiB 下载 | Nginx 1.31.9 | 3,255.50 | 100.00% | 44.646 | 115.661 | 0 |
 
 该路径在 Linux 明文 TCP 且 `sendfile on` 时由 h2 直接通过内核 `sendfile` 发送
 DATA，并用 `MSG_MORE` + `TCP_CORK` 合并帧头与正文；TLS、UNIX socket、非 Linux

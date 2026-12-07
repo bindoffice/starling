@@ -389,7 +389,7 @@ fn append_upstream_addr(output: &mut String, target: &ResolvedUpstreamTarget) {
 
 fn set_attempt_authority(variables: &mut Variables, target: &ResolvedUpstreamTarget, scheme: &str) {
     let default_port = if scheme == "https" { 443 } else { 80 };
-    variables.proxy_host = target.host.as_str().into();
+    variables.proxy_host = Arc::clone(&target.host);
     variables.proxy_port = target.port;
     variables.proxy_host_with_port = target.port != 0 && target.port != default_port;
 }

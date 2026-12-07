@@ -25,7 +25,7 @@ pub(in crate::server) fn resolve_gateway_targets(
     }
     if target.starts_with("unix:") {
         return vec![ResolvedUpstreamTarget {
-            host: target,
+            host: target.into(),
             port: 0,
             peer: None,
             check_health: false,
@@ -34,7 +34,7 @@ pub(in crate::server) fn resolve_gateway_targets(
     }
     parse_upstream_address(&target)
         .map(|(host, port)| ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port,
             peer: None,
             check_health: false,
@@ -76,9 +76,9 @@ pub(in crate::server) fn strip_uwsgi_scheme(raw: &str) -> (&str, bool) {
 
 pub(in crate::server) fn upstream_target_display(target: &ResolvedUpstreamTarget) -> String {
     if target.host.starts_with("unix:") {
-        target.host.clone()
+        target.host.to_string()
     } else {
-        format!("{}:{}", target.host, target.port)
+        format!("{}:{}", target.host.as_ref(), target.port)
     }
 }
 

@@ -704,7 +704,7 @@ impl<'a> NextUpstreamState<'a> {
 
 #[derive(Debug)]
 pub(super) struct ResolvedUpstreamTarget {
-    pub(super) host: String,
+    pub(super) host: Arc<str>,
     pub(super) port: u16,
     pub(super) peer: Option<UpstreamServer>,
     pub(super) check_health: bool,

@@ -54,7 +54,7 @@ fn default_tunnel_target_uses_the_connect_authority_port() {
         Err(_) => panic!("tunnel dispatch failed"),
     };
     assert_eq!(dispatch.response.status, 200);
-    assert_eq!(dispatch.targets[0].host, "example.test");
+    assert_eq!(dispatch.targets[0].host.as_ref(), "example.test");
     assert_eq!(dispatch.targets[0].port, 8443);
     let _ = std::fs::remove_dir_all(prefix);
 }

@@ -48,7 +48,7 @@ fn resolves_dynamic_uwsgi_schemes_before_target_selection() {
             resolve_uwsgi_targets(&pass, config.http.as_ref().unwrap(), &variables, None);
         assert_eq!(tls, expected_tls, "{raw}");
         assert_eq!(targets.len(), 1, "{raw}");
-        assert_eq!(targets[0].host, "127.0.0.1", "{raw}");
+        assert_eq!(targets[0].host.as_ref(), "127.0.0.1", "{raw}");
         assert_eq!(targets[0].port, 9001, "{raw}");
     }
     let _ = std::fs::remove_dir_all(prefix);

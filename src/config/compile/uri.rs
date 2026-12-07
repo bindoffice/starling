@@ -13,11 +13,11 @@ pub fn normalize_uri(path: &str) -> Option<String> {
 }
 
 pub fn normalize_uri_with_merge(path: &str, merge_slashes: bool) -> Option<String> {
-    if path.bytes().any(|byte| byte.is_ascii_control()) || !valid_percent_escapes(path) {
-        return None;
-    }
     if is_plain_normalized_uri(path, merge_slashes) {
         return Some(path.to_string());
+    }
+    if path.bytes().any(|byte| byte.is_ascii_control()) || !valid_percent_escapes(path) {
+        return None;
     }
     let decoded = percent_encoding::percent_decode_str(path)
         .decode_utf8()
@@ -60,10 +60,28 @@ pub fn normalize_uri_with_merge(path: &str, merge_slashes: bool) -> Option<Strin
 }
 
 fn is_plain_normalized_uri(path: &str, merge_slashes: bool) -> bool {
-    path.starts_with('/')
-        && !path.contains('%')
-        && !(merge_slashes && path.contains("//"))
-        && !path.split('/').any(|segment| matches!(segment, "." | ".."))
+    let bytes = path.as_bytes();
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    let mut segment_start = 1;
+    let mut previous = b'/';
+    for (index, &byte) in bytes.iter().enumerate().skip(1) {
+        if byte.is_ascii_control()
+            || byte == b'%'
+            || (merge_slashes && byte == b'/' && previous == b'/')
+        {
+            return false;
+        }
+        if byte == b'/' {
+            if matches!(&path[segment_start..index], "." | "..") {
+                return false;
+            }
+            segment_start = index + 1;
+        }
+        previous = byte;
+    }
+    !matches!(&path[segment_start..], "." | "..")
 }
 
 fn valid_percent_escapes(path: &str) -> bool {

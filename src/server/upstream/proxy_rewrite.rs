@@ -376,7 +376,7 @@ fn proxy_runtime_authority(value: &str, default_port: u16) -> (String, u16) {
 async fn resolve_implicit_proxy_targets(host: String, port: u16) -> Vec<ResolvedUpstreamTarget> {
     if host.starts_with("unix:") || host.parse::<IpAddr>().is_ok() {
         return vec![ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port,
             peer: None,
             check_health: false,
@@ -389,7 +389,7 @@ async fn resolve_implicit_proxy_targets(host: String, port: u16) -> Vec<Resolved
         .unwrap_or(&host);
     let Ok(addresses) = tokio::net::lookup_host((lookup_host, port)).await else {
         return vec![ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port,
             peer: None,
             check_health: false,
@@ -403,12 +403,12 @@ async fn resolve_implicit_proxy_targets(host: String, port: u16) -> Vec<Resolved
             IpAddr::V6(address) => format!("[{address}]"),
         };
         if targets.iter().any(|target: &ResolvedUpstreamTarget| {
-            target.host == host && target.port == address.port()
+            target.host.as_ref() == host && target.port == address.port()
         }) {
             continue;
         }
         targets.push(ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port: address.port(),
             peer: None,
             check_health: false,
@@ -417,7 +417,7 @@ async fn resolve_implicit_proxy_targets(host: String, port: u16) -> Vec<Resolved
     }
     if targets.is_empty() {
         targets.push(ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port,
             peer: None,
             check_health: false,
@@ -444,8 +444,11 @@ pub(in crate::server) fn resolve_upstream_config(
         let parsed = server
             .parsed_target
             .as_ref()
-            .map(|(host, port)| (host.to_string(), *port))
-            .or_else(|| parse_upstream_address(&server.address));
+            .map(|(host, port)| (Arc::clone(host), *port))
+            .or_else(|| {
+                parse_upstream_address(&server.address)
+                    .map(|(host, port)| (Arc::from(host), port))
+            });
         return parsed
             .map(|(host, port)| {
                 vec![ResolvedUpstreamTarget {
@@ -474,8 +477,11 @@ pub(in crate::server) fn resolve_upstream_config(
             let parsed = server
                 .parsed_target
                 .as_ref()
-                .map(|(host, port)| (host.to_string(), *port))
-                .or_else(|| parse_upstream_address(&server.address));
+                .map(|(host, port)| (Arc::clone(host), *port))
+                .or_else(|| {
+                    parse_upstream_address(&server.address)
+                        .map(|(host, port)| (Arc::from(host), port))
+                });
             parsed.map(|(host, port)| ResolvedUpstreamTarget {
                 host,
                 port,

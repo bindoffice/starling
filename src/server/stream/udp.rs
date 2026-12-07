@@ -219,7 +219,7 @@ pub(in crate::server) async fn handle_stream_udp_session(
         return;
     };
     let attempt_started = Instant::now();
-    let host = target.host.as_str();
+    let host: &str = &target.host;
     let port = target.port;
     log.upstream_addr = upstream_target_display(&target);
     let local_bind = evaluate_stream_proxy_bind(server, &log);

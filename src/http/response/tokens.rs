@@ -19,15 +19,26 @@ pub(crate) fn prepare_response_headers(response: &mut Response, tokens: ServerTo
         }
         response.set_content_length();
     }
-    if response.header("Date").is_none() {
-        response.set_header_static("Date", cached_current_http_date());
+    let mut has_date = false;
+    let mut has_server = false;
+    let mut has_content_length = false;
+    for header in &response.headers {
+        has_date |= header.name.is_canonical("Date");
+        has_server |= header.name.is_canonical("Server");
+        has_content_length |= header.name.is_canonical("Content-Length");
     }
-    if response.header("Server").is_none() {
-        response.set_header_static("Server", server_software(tokens));
+    if !has_date {
+        response.add_header_static("Date", cached_current_http_date());
     }
-    if response.header("Content-Length").is_none() && !matches!(response.body, ResponseBody::Empty)
-    {
-        response.set_content_length();
+    if !has_server {
+        response.add_header_static("Server", server_software(tokens));
+    }
+    if !has_content_length && !matches!(response.body, ResponseBody::Empty) {
+        if let Some(length) = response.body.content_length() {
+            response.add_header_static("Content-Length", length.to_string());
+        } else {
+            response.remove_header("Content-Length");
+        }
     }
 }
 

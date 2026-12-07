@@ -128,24 +128,24 @@ pub(crate) fn valid_host(value: &str) -> bool {
                 .is_some_and(|port| port.is_empty() || valid_port(port));
     }
 
-    let (host, port) = match value.split_once(':') {
-        Some((host, port)) => (host, Some(port)),
+    let (host, port) = match value.as_bytes().iter().position(|byte| *byte == b':') {
+        Some(index) => (&value[..index], Some(&value[index + 1..])),
         None => (value, None),
     };
-    if host.contains("..") {
+    if host.is_empty() || host.as_bytes().first() == Some(&b'.') {
         return false;
     }
-    let host = host.strip_suffix('.').unwrap_or(host);
-    if host.is_empty()
-        || host.contains(':')
-        || host.contains("..")
-        || host.ends_with('.')
-        || host.starts_with('.')
-        || !host.bytes().all(valid_host_byte)
-    {
-        return false;
+    let mut previous = 0_u8;
+    for byte in host.bytes() {
+        if !valid_host_byte(byte) || (byte == b'.' && previous == b'.') {
+            return false;
+        }
+        previous = byte;
     }
-    port.is_none_or(|port| port.is_empty() || valid_port(port))
+    match port {
+        Some(port) => port.is_empty() || valid_port(port),
+        None => true,
+    }
 }
 
 fn valid_ip_literal(literal: &str) -> bool {
@@ -215,9 +215,20 @@ pub(in crate::http) fn valid_host_byte(byte: u8) -> bool {
 }
 
 pub(in crate::http) fn valid_port(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u16>().is_ok()
+    if value.is_empty() {
+        return false;
+    }
+    let mut port = 0_u32;
+    for byte in value.bytes() {
+        if !byte.is_ascii_digit() {
+            return false;
+        }
+        port = port * 10 + u32::from(byte - b'0');
+        if port > u16::MAX as u32 {
+            return false;
+        }
+    }
+    true
 }
 
 pub(in crate::http) fn invalid_data(message: &str) -> io::Error {

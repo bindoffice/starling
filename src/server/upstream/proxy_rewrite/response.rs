@@ -1,16 +1,5 @@
 use super::*;
 
-pub(in crate::server) const DEFAULT_PROXY_HIDE_HEADERS: &[&str] = &[
-    "date",
-    "server",
-    "x-pad",
-    "x-accel-expires",
-    "x-accel-redirect",
-    "x-accel-limit-rate",
-    "x-accel-buffering",
-    "x-accel-charset",
-];
-
 pub(in crate::server) fn filter_proxy_response_headers(
     headers: Vec<Header>,
     context: &EffectiveConfig,
@@ -37,15 +26,7 @@ fn filter_proxy_headers(
 ) -> Vec<Header> {
     headers.retain(|header| {
         let name = header.name.as_str();
-        if [
-            "connection",
-            "keep-alive",
-            "proxy-connection",
-            "transfer-encoding",
-        ]
-        .iter()
-        .any(|blocked| name.eq_ignore_ascii_case(blocked))
-        {
+        if is_blocked_proxy_response_header(name) {
             return false;
         }
         if pass_headers
@@ -54,14 +35,34 @@ fn filter_proxy_headers(
         {
             return true;
         }
-        !DEFAULT_PROXY_HIDE_HEADERS
-            .iter()
-            .any(|hidden| name.eq_ignore_ascii_case(hidden))
+        !is_default_hidden_proxy_response_header(name)
             && !hide_headers
                 .iter()
                 .any(|header| header.eq_ignore_ascii_case(name))
     });
     headers
+}
+
+#[inline]
+fn is_blocked_proxy_response_header(name: &str) -> bool {
+    matches!(
+        name,
+        "Connection" | "Keep-Alive" | "Proxy-Connection" | "Transfer-Encoding"
+    )
+}
+
+#[inline]
+fn is_default_hidden_proxy_response_header(name: &str) -> bool {
+    matches!(
+        name,
+        "Date"
+            | "Server"
+            | "X-Accel-Expires"
+            | "X-Accel-Redirect"
+            | "X-Accel-Limit-Rate"
+            | "X-Accel-Buffering"
+            | "X-Accel-Charset"
+    ) || name.eq_ignore_ascii_case("x-pad")
 }
 
 pub(in crate::server) fn apply_proxy_redirect(

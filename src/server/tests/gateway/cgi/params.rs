@@ -144,7 +144,7 @@ fn dynamic_pass_resolves_a_named_upstream() {
         None,
     );
     assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].host, "127.0.0.1");
+    assert_eq!(targets[0].host.as_ref(), "127.0.0.1");
     assert_eq!(targets[0].port, 9000);
     let _ = std::fs::remove_dir_all(prefix);
 }

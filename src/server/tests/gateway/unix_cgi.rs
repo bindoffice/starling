@@ -25,7 +25,7 @@ fn preserves_unix_paths_in_named_gateway_upstreams() {
     let upstream = config.http.as_ref().unwrap().upstreams.get("php").unwrap();
     let targets = resolve_upstream_config(upstream, None, None);
     assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].host, "unix:/run/php.sock");
+    assert_eq!(targets[0].host.as_ref(), "unix:/run/php.sock");
     assert_eq!(targets[0].port, 0);
     let _ = std::fs::remove_dir_all(prefix);
 }

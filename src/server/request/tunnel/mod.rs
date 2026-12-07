@@ -55,7 +55,7 @@ pub(in crate::server) fn build_tunnel_dispatch(
         parse_upstream_address(value)
             .map(|(host, port)| {
                 vec![ResolvedUpstreamTarget {
-                    host,
+                    host: host.into(),
                     port,
                     peer: None,
                     check_health: false,
@@ -71,9 +71,9 @@ pub(in crate::server) fn build_tunnel_dispatch(
         .iter()
         .map(|target| {
             if target.host.starts_with("unix:") {
-                target.host.clone()
+                target.host.to_string()
             } else {
-                format!("{}:{}", target.host, target.port)
+                format!("{}:{}", target.host.as_ref(), target.port)
             }
         })
         .collect::<Vec<_>>()

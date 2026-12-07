@@ -29,7 +29,7 @@ pub(in crate::server) async fn proxy_stream_attempt<I>(
 where
     I: AsyncRead + AsyncWrite + Unpin,
 {
-    let host = target.host.as_str();
+    let host: &str = &target.host;
     let port = target.port;
     let upstream = upstream_target_display(target);
     let local_bind = evaluate_stream_proxy_bind(context.server, context.log);

@@ -168,11 +168,15 @@ fn decimal_length(mut value: u16) -> usize {
 fn build_response_head_into(response: &Response, head: &mut Vec<u8>) {
     head.clear();
     head.reserve(response.headers.len().saturating_mul(32).saturating_add(64));
-    head.extend_from_slice(b"HTTP/1.1 ");
-    extend_decimal(head, response.status);
-    head.push(b' ');
-    head.extend_from_slice(reason_phrase(response.status).as_bytes());
-    head.extend_from_slice(b"\r\n");
+    if response.status == 200 {
+        head.extend_from_slice(b"HTTP/1.1 200 OK\r\n");
+    } else {
+        head.extend_from_slice(b"HTTP/1.1 ");
+        extend_decimal(head, response.status);
+        head.push(b' ');
+        head.extend_from_slice(reason_phrase(response.status).as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
     for header in &response.headers {
         head.extend_from_slice(header.name.as_bytes());
         head.extend_from_slice(b": ");

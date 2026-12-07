@@ -227,6 +227,32 @@ fn try_parse_request_head_slice(
 }
 
 fn parse_request_line(request_line: &str) -> io::Result<(String, String, String)> {
+    if request_line.is_ascii() {
+        let bytes = request_line.as_bytes();
+        let mut fields = [""; 3];
+        let mut index = 0;
+        for field in &mut fields {
+            while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                index += 1;
+            }
+            let start = index;
+            while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
+                index += 1;
+            }
+            if start == index {
+                return Err(invalid_data("invalid request line"));
+            }
+            *field = &request_line[start..index];
+        }
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index != bytes.len() {
+            return Err(invalid_data("invalid request line"));
+        }
+        return validate_request_line(fields[0], fields[1], fields[2]);
+    }
+
     let mut parts = request_line.split_whitespace();
     let method = parts
         .next()
@@ -240,6 +266,14 @@ fn parse_request_line(request_line: &str) -> io::Result<(String, String, String)
     if parts.next().is_some() {
         return Err(invalid_data("invalid request line"));
     }
+    validate_request_line(method, target, version)
+}
+
+fn validate_request_line(
+    method: &str,
+    target: &str,
+    version: &str,
+) -> io::Result<(String, String, String)> {
     if version != "HTTP/1.0" && version != "HTTP/1.1" {
         return Err(invalid_data("unsupported HTTP version"));
     }
@@ -313,7 +347,7 @@ fn finalize_request_head(
             }
             unique_headers |= bit;
         }
-        if header.name.eq_ignore_ascii_case("content-length") {
+        if header.name.is_canonical("Content-Length") {
             if content_length_seen {
                 return Err(invalid_data("duplicate Content-Length header"));
             }
@@ -323,7 +357,7 @@ fn finalize_request_head(
                 .parse::<u64>()
                 .map_err(|_| invalid_data("invalid Content-Length"))?;
             content_length = Some(parsed);
-        } else if header.name.eq_ignore_ascii_case("transfer-encoding") {
+        } else if header.name.is_canonical("Transfer-Encoding") {
             if transfer_encoding_seen {
                 return Err(invalid_data("duplicate Transfer-Encoding header"));
             }
@@ -336,12 +370,12 @@ fn finalize_request_head(
             } else {
                 unsupported_transfer_encoding = true;
             }
-        } else if header.name.eq_ignore_ascii_case("connection") {
+        } else if header.name.is_canonical("Connection") {
             for token in header.value.split(',').map(str::trim) {
                 connection_close |= token.eq_ignore_ascii_case("close");
                 connection_keep_alive |= token.eq_ignore_ascii_case("keep-alive");
             }
-        } else if header.name.eq_ignore_ascii_case("expect") {
+        } else if header.name.is_canonical("Expect") {
             if expect_seen {
                 return Err(invalid_data("duplicate Expect header"));
             }
@@ -349,7 +383,7 @@ fn finalize_request_head(
             if header.value.eq_ignore_ascii_case("100-continue") {
                 expect_continue = true;
             }
-        } else if header.name.eq_ignore_ascii_case("host") {
+        } else if header.name.is_canonical("Host") {
             host_headers = host_headers.saturating_add(1);
             invalid_host = !valid_host(&header.value);
         }
@@ -391,20 +425,20 @@ fn finalize_request_head(
 }
 
 fn required_unique_header(name: &str) -> Option<u16> {
-    let (index, candidates): (u32, &[&str]) = match name.len() {
-        4 => (0, &["host"]),
-        6 => (1, &["expect"]),
-        8 => (2, &["if-match", "if-range"]),
-        13 => (4, &["if-none-match", "authorization", "content-range"]),
-        14 => (7, &["content-length"]),
-        17 => (8, &["transfer-encoding", "if-modified-since"]),
-        19 => (10, &["if-unmodified-since"]),
+    Some(match name {
+        "Host" => 1 << 0,
+        "Expect" => 1 << 1,
+        "If-Match" => 1 << 2,
+        "If-Range" => 1 << 3,
+        "If-None-Match" => 1 << 4,
+        "Authorization" => 1 << 5,
+        "Content-Range" => 1 << 6,
+        "Content-Length" => 1 << 7,
+        "Transfer-Encoding" => 1 << 8,
+        "If-Modified-Since" => 1 << 9,
+        "If-Unmodified-Since" => 1 << 10,
         _ => return None,
-    };
-    let offset = candidates
-        .iter()
-        .position(|candidate| name.eq_ignore_ascii_case(candidate))?;
-    Some(1 << (index + offset as u32))
+    })
 }
 
 pub(crate) fn parse_connect_authority(value: &str) -> Option<(&str, u16)> {

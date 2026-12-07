@@ -68,15 +68,28 @@ impl Request {
             let query = query_at.map(|index| &target[index + 1..]);
             return (path, query);
         }
-        let target = if let Some(fragment) = self.target.find('#') {
-            &self.target[..fragment]
-        } else {
-            self.target.as_str()
-        };
-        match target.split_once('?') {
-            Some((path, query)) => (path, Some(query)),
-            None => (target, None),
+        let target = self.target.as_str();
+        let mut query_at = None;
+        let mut fragment_at = target.len();
+        for (index, byte) in target.bytes().enumerate() {
+            match byte {
+                b'?' if query_at.is_none() => query_at = Some(index),
+                b'#' => {
+                    fragment_at = index;
+                    break;
+                }
+                _ => {}
+            }
         }
+        let path_end = match query_at {
+            Some(index) if index < fragment_at => index,
+            _ => fragment_at,
+        };
+        let path = &target[..path_end];
+        let query = query_at
+            .filter(|index| *index < fragment_at)
+            .map(|index| &target[index + 1..fragment_at]);
+        (path, query)
     }
 
     pub fn has_request_body(&self) -> bool {
@@ -117,7 +130,7 @@ pub(crate) fn request_port_from_parts(
     let authority = absolute_target_authority(target).or_else(|| {
         headers
             .iter()
-            .find(|header| header.name.eq_ignore_ascii_case("host"))
+            .find(|header| header.name.is_canonical("Host"))
             .map(|header| header.value.as_str())
     })?;
     parse_connect_authority(authority).map(|(_, port)| port)
@@ -161,6 +174,10 @@ pub struct HeaderName(Cow<'static, str>);
 impl HeaderName {
     pub fn as_str(&self) -> &str {
         self.0.as_ref()
+    }
+
+    pub(crate) fn is_canonical(&self, name: &'static str) -> bool {
+        self.as_str() == name
     }
 
     pub(crate) const fn from_static(name: &'static str) -> Self {
@@ -256,6 +273,8 @@ fn canonical_header_name(name: &str) -> Option<&'static str> {
         (7, b'r') if name.eq_ignore_ascii_case("Referer") => Some("Referer"),
         (7, b't') if name.eq_ignore_ascii_case("Trailer") => Some("Trailer"),
         (7, b'u') if name.eq_ignore_ascii_case("Upgrade") => Some("Upgrade"),
+        (8, b'i') if name.eq_ignore_ascii_case("If-Match") => Some("If-Match"),
+        (8, b'i') if name.eq_ignore_ascii_case("If-Range") => Some("If-Range"),
         (8, b'l') if name.eq_ignore_ascii_case("Location") => Some("Location"),
         (9, b'x') if name.eq_ignore_ascii_case("X-Real-IP") => Some("X-Real-IP"),
         (10, b'c') if name.eq_ignore_ascii_case("Connection") => Some("Connection"),
@@ -287,6 +306,9 @@ fn canonical_header_name(name: &str) -> Option<&'static str> {
         (18, b'x') if name.eq_ignore_ascii_case("X-Accel-Limit-Rate") => Some("X-Accel-Limit-Rate"),
         (19, b'c') if name.eq_ignore_ascii_case("Content-Disposition") => {
             Some("Content-Disposition")
+        }
+        (19, b'i') if name.eq_ignore_ascii_case("If-Unmodified-Since") => {
+            Some("If-Unmodified-Since")
         }
         _ => None,
     }
@@ -322,6 +344,7 @@ pub(crate) fn header_value_from_bytes(bytes: &[u8]) -> String {
     value
 }
 
+#[inline]
 pub(crate) fn header_value_bytes(value: &str) -> Cow<'_, [u8]> {
     if value.as_bytes().first() != Some(&0) {
         return Cow::Borrowed(value.as_bytes());
@@ -390,7 +413,7 @@ fn host_without_port<'a>(method: &str, target: &'a str, headers: &'a [Header]) -
     }
     let header_host = headers
         .iter()
-        .find(|header| header.name.eq_ignore_ascii_case("host"))
+        .find(|header| header.name.is_canonical("Host"))
         .map(|header| header.value.as_str())
         .unwrap_or_default();
     let host = absolute_target_authority(target).unwrap_or(header_host);

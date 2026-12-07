@@ -30,7 +30,7 @@ pub(in crate::server) fn resolve_grpc_targets(
     }
     GrpcTargetSelection {
         targets: vec![ResolvedUpstreamTarget {
-            host: pass.host.clone(),
+            host: pass.host.clone().into(),
             port: pass.port,
             peer: None,
             check_health: false,
@@ -73,7 +73,7 @@ fn resolve_dynamic_grpc_target(
     };
     GrpcTargetSelection {
         targets: vec![ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port,
             peer: None,
             check_health: false,

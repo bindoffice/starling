@@ -31,7 +31,7 @@ pub(in crate::server) fn resolve_stream_targets(
 
     parse_upstream_address(direct_target)
         .map(|(host, port)| ResolvedUpstreamTarget {
-            host,
+            host: host.into(),
             port,
             peer: None,
             check_health: false,

@@ -7,6 +7,16 @@ pub(in crate::server) async fn apply_charset(
     context: &EffectiveConfig,
     variables: &Variables,
 ) {
+    if context.charset.charset.is_none()
+        && context.charset.source_charset.is_none()
+        && context.charset_maps.is_empty()
+        && response
+            .upstream_control()
+            .and_then(|control| control.charset.as_deref())
+            .is_none()
+    {
+        return;
+    }
     let Some(content_type) = response.header("Content-Type").map(str::to_string) else {
         return;
     };

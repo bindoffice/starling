@@ -21,16 +21,13 @@ pub(in crate::server) fn evaluate_conditional_request(
     let mut if_modified_since = None;
     let mut if_none_match = None;
     for header in request.headers.iter() {
-        if if_unmodified_since.is_none() && header.name.eq_ignore_ascii_case("if-unmodified-since")
-        {
+        if if_unmodified_since.is_none() && header.name.is_canonical("If-Unmodified-Since") {
             if_unmodified_since = Some(header.value.as_str());
-        } else if if_match.is_none() && header.name.eq_ignore_ascii_case("if-match") {
+        } else if if_match.is_none() && header.name.is_canonical("If-Match") {
             if_match = Some(header.value.as_str());
-        } else if if_modified_since.is_none()
-            && header.name.eq_ignore_ascii_case("if-modified-since")
-        {
+        } else if if_modified_since.is_none() && header.name.is_canonical("If-Modified-Since") {
             if_modified_since = Some(header.value.as_str());
-        } else if if_none_match.is_none() && header.name.eq_ignore_ascii_case("if-none-match") {
+        } else if if_none_match.is_none() && header.name.is_canonical("If-None-Match") {
             if_none_match = Some(header.value.as_str());
         }
     }
