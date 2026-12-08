@@ -22,9 +22,12 @@ Options:
   --threads N               wrk/h2load client threads (default: 4)
   --connections N           HTTP/1.1 connections (default: 128)
   --large-connections N     HTTP/1.1 large-file connections (default: 16)
+  --gzip-bytes N            Compressible text response size (default: 16384)
+  --gzip-comp-level N       gzip_comp_level used by both servers (default: 5)
   --h2-clients N            HTTP/2 clients (default: 64)
   --h2-streams N            HTTP/2 streams per connection (default: 16)
   --h2-requests N           HTTP/2 total requests (default: 500000)
+  --h2-gzip-requests N      HTTP/2 gzip total requests (default: 100000)
   --h2-large-streams N      HTTP/2 streams per connection for large-file downloads (default: 4)
   --h2-large-requests N     HTTP/2 large-file total requests (default: 1024)
   --upload-requests N       HTTP/2 1 MiB upload requests (default: 1024)
@@ -40,6 +43,7 @@ Options:
   --skip-large              Skip the 8 MiB download scenario
   --skip-upload             Skip the HTTP/2 upload scenario (already off by default)
   --skip-proxy              Skip the upstream proxy keepalive scenarios
+  --skip-gzip               Skip the gzip HTTP/1.1 and HTTP/2 scenarios
   --keep                    Keep the generated artifact directory on exit
   -h, --help                Show this help
 EOF
@@ -67,9 +71,12 @@ WARMUP=1s
 THREADS=4
 CONNECTIONS=128
 LARGE_CONNECTIONS=16
+GZIP_BYTES=16384
+GZIP_COMP_LEVEL=5
 H2_CLIENTS=64
 H2_STREAMS=16
 H2_REQUESTS=500000
+H2_GZIP_REQUESTS=100000
 H2_LARGE_STREAMS=4
 H2_LARGE_REQUESTS=1024
 UPLOAD_REQUESTS=1024
@@ -85,6 +92,7 @@ RUN_NATIVE=1
 RUN_LARGE=1
 RUN_UPLOAD=0
 RUN_PROXY=1
+RUN_GZIP=1
 KEEP=0
 
 while (($#)); do
@@ -101,9 +109,12 @@ while (($#)); do
         --threads) THREADS="${2:?missing value}"; shift 2 ;;
         --connections) CONNECTIONS="${2:?missing value}"; shift 2 ;;
         --large-connections) LARGE_CONNECTIONS="${2:?missing value}"; shift 2 ;;
+        --gzip-bytes) GZIP_BYTES="${2:?missing value}"; shift 2 ;;
+        --gzip-comp-level) GZIP_COMP_LEVEL="${2:?missing value}"; shift 2 ;;
         --h2-clients) H2_CLIENTS="${2:?missing value}"; shift 2 ;;
         --h2-streams) H2_STREAMS="${2:?missing value}"; shift 2 ;;
         --h2-requests) H2_REQUESTS="${2:?missing value}"; shift 2 ;;
+        --h2-gzip-requests) H2_GZIP_REQUESTS="${2:?missing value}"; shift 2 ;;
         --h2-large-streams) H2_LARGE_STREAMS="${2:?missing value}"; shift 2 ;;
         --h2-large-requests) H2_LARGE_REQUESTS="${2:?missing value}"; shift 2 ;;
         --upload-requests) UPLOAD_REQUESTS="${2:?missing value}"; shift 2 ;;
@@ -119,6 +130,7 @@ while (($#)); do
         --skip-large) RUN_LARGE=0; shift ;;
         --skip-upload) RUN_UPLOAD=0; shift ;;
         --skip-proxy) RUN_PROXY=0; shift ;;
+        --skip-gzip) RUN_GZIP=0; shift ;;
         --keep) KEEP=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown option: $1" ;;
@@ -130,15 +142,22 @@ done
 [[ "$THREADS" =~ ^[1-9][0-9]*$ ]] || die "invalid threads: $THREADS"
 [[ "$CONNECTIONS" =~ ^[1-9][0-9]*$ ]] || die "invalid connections: $CONNECTIONS"
 [[ "$LARGE_CONNECTIONS" =~ ^[1-9][0-9]*$ ]] || die "invalid large connections: $LARGE_CONNECTIONS"
+[[ "$GZIP_BYTES" =~ ^[1-9][0-9]*$ ]] || die "invalid gzip size: $GZIP_BYTES"
+[[ "$GZIP_COMP_LEVEL" =~ ^[1-9]$ ]] || die "invalid gzip compression level: $GZIP_COMP_LEVEL"
 [[ "$H2_CLIENTS" =~ ^[1-9][0-9]*$ ]] || die "invalid h2 clients: $H2_CLIENTS"
 [[ "$H2_STREAMS" =~ ^[1-9][0-9]*$ ]] || die "invalid h2 streams: $H2_STREAMS"
 [[ "$H2_REQUESTS" =~ ^[1-9][0-9]*$ ]] || die "invalid h2 requests: $H2_REQUESTS"
+[[ "$H2_GZIP_REQUESTS" =~ ^[1-9][0-9]*$ ]] || die "invalid h2 gzip requests: $H2_GZIP_REQUESTS"
 [[ "$H2_LARGE_STREAMS" =~ ^[1-9][0-9]*$ ]] || die "invalid h2 large streams: $H2_LARGE_STREAMS"
 [[ "$H2_LARGE_REQUESTS" =~ ^[1-9][0-9]*$ ]] || die "invalid h2 large requests: $H2_LARGE_REQUESTS"
 [[ "$UPLOAD_REQUESTS" =~ ^[1-9][0-9]*$ ]] || die "invalid upload requests: $UPLOAD_REQUESTS"
 [[ "$PROXY_KEEPALIVE" =~ ^[1-9][0-9]*$ ]] || die "invalid proxy keepalive size: $PROXY_KEEPALIVE"
 [[ "$RLIMIT_NOFILE" =~ ^[0-9]+$ ]] || die "invalid open-file limit: $RLIMIT_NOFILE"
 ((H2_REQUESTS >= H2_CLIENTS)) || die "h2 requests must be at least h2 clients"
+if ((RUN_GZIP)); then
+    ((GZIP_BYTES >= 1024)) || die "gzip size must be at least 1024 bytes"
+    ((H2_GZIP_REQUESTS >= H2_CLIENTS)) || die "h2 gzip requests must be at least h2 clients"
+fi
 ((H2_LARGE_REQUESTS >= H2_CLIENTS)) || die "h2 large requests must be at least h2 clients"
 if ((RUN_UPLOAD)); then
     ((UPLOAD_REQUESTS >= H2_CLIENTS)) || die "upload requests must be at least h2 clients"
@@ -201,6 +220,10 @@ fi
 need_command curl
 need_command pgrep
 need_command realpath
+if ((RUN_GZIP)); then
+    need_command cmp
+    need_command gzip
+fi
 WRK_BIN="$(realpath "$WRK_BIN")"
 H2LOAD_BIN="$(realpath "$H2LOAD_BIN")"
 STARLING_BIN="$(realpath "$STARLING_BIN")"
@@ -242,6 +265,7 @@ SUMMARY_JSON="$OUTPUT_DIR/summary.json"
 mkdir -p "$HTML_DIR"
 
 head -c "$SMALL_BYTES" /dev/zero | tr '\0' 'x' >"$HTML_DIR/small"
+head -c "$GZIP_BYTES" /dev/zero | tr '\0' 'g' >"$HTML_DIR/gzip.txt"
 head -c "$((LARGE_MIB * 1024 * 1024))" /dev/zero | tr '\0' 'y' >"$HTML_DIR/large.bin"
 head -c "$((1024 * 1024))" /dev/zero | tr '\0' 'u' >"$OUTPUT_DIR/upload-1mib.bin"
 
@@ -310,6 +334,11 @@ http {
     access_log off;
     sendfile on;
     tcp_nopush on;
+    gzip on;
+    gzip_comp_level $GZIP_COMP_LEVEL;
+    gzip_min_length 1024;
+    gzip_types text/plain;
+    gzip_vary on;
     keepalive_requests 100000000;
     keepalive_timeout 300s;
     upstream bench_backend {
@@ -343,6 +372,17 @@ http {
     }
 }
 EOF
+}
+
+verify_gzip_response() {
+    local headers="$OUTPUT_DIR/$SERVER_NAME-gzip.headers"
+    local body="$OUTPUT_DIR/$SERVER_NAME-gzip.body.gz"
+    curl -fsS --max-time 2 -H 'Accept-Encoding: gzip' \
+        -D "$headers" -o "$body" "http://127.0.0.1:$PORT/gzip.txt"
+    grep -qi '^Content-Encoding:[[:space:]]*gzip' "$headers" ||
+        die "$SERVER_NAME did not return a gzip response"
+    gzip -dc "$body" | cmp -s - "$HTML_DIR/gzip.txt" ||
+        die "$SERVER_NAME returned an invalid gzip payload"
 }
 
 wait_for_server() {
@@ -437,7 +477,14 @@ run_implementation() {
     local implementation="$1"
     local binary="$2"
     start_server "$implementation" "$binary"
+    if ((RUN_GZIP)); then
+        verify_gzip_response
+    fi
     run_wrk_scenario "$implementation" h1-small /small "$CONNECTIONS"
+    if ((RUN_GZIP)); then
+        run_wrk_scenario "$implementation" h1-gzip /gzip.txt "$CONNECTIONS" \
+            'Accept-Encoding: gzip'
+    fi
     if ((RUN_PROXY)); then
         run_wrk_scenario "$implementation" h1-proxy-small /proxy-small "$CONNECTIONS"
     fi
@@ -445,6 +492,10 @@ run_implementation() {
         run_wrk_scenario "$implementation" h1-large /large.bin "$LARGE_CONNECTIONS"
     fi
     run_h2_scenario "$implementation" small /small "$H2_REQUESTS" "$H2_STREAMS"
+    if ((RUN_GZIP)); then
+        run_h2_scenario "$implementation" gzip /gzip.txt "$H2_GZIP_REQUESTS" \
+            "$H2_STREAMS" "" 'accept-encoding: gzip'
+    fi
     if ((RUN_PROXY)); then
         run_h2_scenario "$implementation" proxy-small /proxy-small "$H2_REQUESTS" "$H2_STREAMS"
     fi

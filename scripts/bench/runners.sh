@@ -81,15 +81,21 @@ run_wrk_scenario() {
     local scenario="$2"
     local path="$3"
     local connections="$4"
+    local request_header="${5:-}"
+    local -a request_args=()
+    if [[ -n "$request_header" ]]; then
+        request_args=(-H "$request_header")
+    fi
     local round raw resources
     raw="$OUTPUT_DIR/$implementation-$scenario-warmup.txt"
-    run_client "$WRK_BIN" -t"$THREADS" -c"$connections" -d"$WARMUP" \
+    run_client "$WRK_BIN" -t"$THREADS" -c"$connections" -d"$WARMUP" "${request_args[@]}" \
         "http://127.0.0.1:$PORT$path" >"$raw"
     for ((round = 1; round <= ROUNDS; round++)); do
         raw="$OUTPUT_DIR/$implementation-$scenario-$round.txt"
         resources="$OUTPUT_DIR/$implementation-$scenario-$round.resources.tsv"
         start_sampler "$SERVER_PID" "$resources"
         run_client "$WRK_BIN" -t"$THREADS" -c"$connections" -d"$DURATION" --latency \
+            "${request_args[@]}" \
             "http://127.0.0.1:$PORT$path" >"$raw"
         stop_sampler
         local parsed
@@ -122,9 +128,13 @@ run_h2load_request() {
     local url="$3"
     local streams="$4"
     local log_file="$5"
+    local request_header="${6:-}"
     local -a args=(-t"$THREADS" -c"$H2_CLIENTS" -m"$streams" -n"$requests")
     if [[ -n "$data_file" ]]; then
         args+=(-d"$data_file")
+    fi
+    if [[ -n "$request_header" ]]; then
+        args+=(-H "$request_header")
     fi
     if [[ -n "$log_file" ]]; then
         rm -f "$log_file"
@@ -163,19 +173,20 @@ run_h2_scenario() {
     local requests="$4"
     local streams="$5"
     local data_file="${6:-}"
+    local request_header="${7:-}"
     local round raw log_file resources
     local warmup_requests=$((requests / 10))
     ((warmup_requests >= H2_CLIENTS)) || warmup_requests="$H2_CLIENTS"
     raw="$OUTPUT_DIR/$implementation-h2-$scenario-warmup.txt"
     run_h2load_request "$data_file" "$warmup_requests" \
-        "http://127.0.0.1:$PORT$path" "$streams" "" >"$raw"
+        "http://127.0.0.1:$PORT$path" "$streams" "" "$request_header" >"$raw"
     for ((round = 1; round <= ROUNDS; round++)); do
         raw="$OUTPUT_DIR/$implementation-h2-$scenario-$round.txt"
         log_file="$OUTPUT_DIR/$implementation-h2-$scenario-$round.h2log"
         resources="$OUTPUT_DIR/$implementation-h2-$scenario-$round.resources.tsv"
         start_sampler "$SERVER_PID" "$resources"
         run_h2load_request "$data_file" "$requests" \
-            "http://127.0.0.1:$PORT$path" "$streams" "$log_file" >"$raw"
+            "http://127.0.0.1:$PORT$path" "$streams" "$log_file" "$request_header" >"$raw"
         stop_sampler
         local parsed
         parsed="$(awk '

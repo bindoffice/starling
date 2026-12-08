@@ -235,8 +235,8 @@ Starling 以 Nginx 1.31.9 的配置与运行行为作为主要参考。
 AMD Ryzen 7 9700X（16 逻辑 CPU）、Linux `7.0.0-44-generic`、16 GiB 内存；
 两边均关闭 access log 并服务同一组静态文件。Nginx 使用本机源码构建的
 `1.31.9 + OpenSSL 3.5.5`，同时启用 `--with-http_v2_module` 与
-`--with-http_v3_module`。HTTP/1.1 与 HTTP/2 数据于 2026-12-07 重跑；HTTP/3
-数据来自独立的 QUIC 传输栈测试。
+`--with-http_v3_module`。HTTP/1.1 与 HTTP/2 数据于 2026-12-07 重跑，gzip
+场景于 2026-12-08 压测；HTTP/3 数据来自独立的 QUIC 传输栈测试。
 
 可复现命令：
 
@@ -289,6 +289,30 @@ HTTP/2 小响应使用 64 个连接、每连接 16 个 stream、每轮 50 万请
 DATA，并用 `MSG_MORE` + `TCP_CORK` 合并帧头与正文；TLS、UNIX socket、非 Linux
 平台或 `sendfile off` 会自动回退到内存读取路径。H1/H2 与 H3 使用不同传输栈，
 不能把某一协议的倍率直接外推到其他协议。
+
+</details>
+
+<details>
+<summary>gzip HTTP/1.1 与 HTTP/2（h2c）数据</summary>
+
+为覆盖压缩热路径，对照脚本增加 `h1-gzip` 与 `h2-gzip` 场景。两侧均显式启用
+`gzip on`、`gzip_comp_level 5`、`gzip_min_length 1024`、`gzip_types text/plain`
+和 `gzip_vary on`；请求为 16 KiB 可压缩文本，并携带 `Accept-Encoding: gzip`。
+启动压测前会用 `curl` 检查 `Content-Encoding: gzip`，解压响应后与源文件逐字节
+比对。HTTP/1.1 使用 128 个连接、3 轮、每轮 5 秒；HTTP/2 每轮 10 万请求，使用
+64 个连接、每连接 16 个 stream，取 3 轮中位数。测试体压缩后为 52 字节，因此该组
+主要比较压缩 CPU 与 HTTP 发送路径开销，压缩比不代表真实业务内容。
+
+| 场景 | 实现 | 请求吞吐 (req/s) | 相对 Nginx | p50 (ms) | p99 (ms) | 失败 |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| HTTP/1.1 gzip 16 KiB | Starling | 419,590.99 | 130.36% | 0.190 | 2.040 | 0 |
+| HTTP/1.1 gzip 16 KiB | Nginx 1.31.9 | 321,859.06 | 100.00% | 0.420 | 0.802 | 0 |
+| HTTP/2 gzip 16 KiB | Starling | 534,219.43 | 323.92% | 1.435 | 4.302 | 0 |
+| HTTP/2 gzip 16 KiB | Nginx 1.31.9 | 164,920.98 | 100.00% | 5.425 | 8.096 | 0 |
+
+开启 gzip 后两种实现的小响应吞吐都会明显下降，说明压缩本身是独立的热路径成本。
+本轮中 Starling 在 HTTP/1.1 的请求吞吐更高但 p99 高于 Nginx，在 HTTP/2 的吞吐和
+p99 都更优；该结论只适用于上述固定测试体和压缩参数。
 
 </details>
 

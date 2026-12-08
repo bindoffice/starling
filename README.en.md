@@ -261,7 +261,8 @@ CPUs), Linux `7.0.0-44-generic`, 16 GiB RAM. Both sides disable access logs and
 serve the same static files. Nginx is a local source build of
 `1.31.9 + OpenSSL 3.5.5` with `--with-http_v2_module` and
 `--with-http_v3_module` enabled. HTTP/1.1 and HTTP/2 results were rerun on
-2026-12-07; HTTP/3 results come from a separate QUIC transport-stack test.
+2026-12-07, gzip scenarios were run on 2026-12-08, and HTTP/3 results come from
+a separate QUIC transport-stack test.
 
 Reproduce with:
 
@@ -317,6 +318,35 @@ the kernel `sendfile`, coalescing frame headers and body with `MSG_MORE` +
 `TCP_CORK`; TLS, UNIX sockets, non-Linux platforms, or `sendfile off` fall back
 to the in-memory read path. H1/H2 and H3 use different transport stacks, so
 speedups from one protocol should not be extrapolated to another.
+
+</details>
+
+<details>
+<summary>gzip HTTP/1.1 and HTTP/2 (h2c) full results</summary>
+
+The comparison script now includes `h1-gzip` and `h2-gzip` scenarios. Both
+servers explicitly enable `gzip on`, `gzip_comp_level 5`, `gzip_min_length
+1024`, `gzip_types text/plain`, and `gzip_vary on`. The request targets a
+16 KiB compressible text response and sends `Accept-Encoding: gzip`. Before
+each benchmark, `curl` verifies `Content-Encoding: gzip` and compares the
+decompressed response byte-for-byte with the source file. HTTP/1.1 uses 128
+connections with 3 rounds of 5 seconds; HTTP/2 uses 100k requests per round,
+64 connections with 16 streams each, and the median of 3 rounds. The 16 KiB
+test body compresses to 52 bytes, so this group primarily compares compression
+CPU and HTTP send-path overhead rather than a realistic compression ratio.
+
+| Scenario | Implementation | Throughput (req/s) | Relative to Nginx | p50 (ms) | p99 (ms) | Failures |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| HTTP/1.1 gzip 16 KiB | Starling | 419,590.99 | 130.36% | 0.190 | 2.040 | 0 |
+| HTTP/1.1 gzip 16 KiB | Nginx 1.31.9 | 321,859.06 | 100.00% | 0.420 | 0.802 | 0 |
+| HTTP/2 gzip 16 KiB | Starling | 534,219.43 | 323.92% | 1.435 | 4.302 | 0 |
+| HTTP/2 gzip 16 KiB | Nginx 1.31.9 | 164,920.98 | 100.00% | 5.425 | 8.096 | 0 |
+
+Enabling gzip substantially reduces small-response throughput for both
+implementations, confirming compression is a distinct hot-path cost. In this
+run Starling has higher HTTP/1.1 throughput but higher p99 than Nginx, while
+HTTP/2 improves on both throughput and p99. These results apply only to the
+fixed payload and compression settings above.
 
 </details>
 
