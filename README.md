@@ -6,7 +6,7 @@ Starling 是一个使用 Rust 编写的 Nginx 兼容服务器，覆盖 Web 服�
 反向代理和邮件代理。它直接读取 Nginx 风格配置，并保留 `nginx` 风格的命令行、
 PID、信号与配置重载方式。
 
-> 当前版本 `0.3.1`，仍在持续开发。Starling 不声称覆盖 Nginx 全部模块；生产
+> 当前版本 `0.4.0`，仍在持续开发。Starling 不声称覆盖 Nginx 全部模块；生产
 > 使用前请用实际配置执行 `-t` 并完成集成验证。
 
 项目目标不是简单复刻接口，而是在 Rust/Tokio 异步运行时上实现一套可维护、
@@ -78,7 +78,7 @@ sudo apt-get install musl-tools  # Debian/Ubuntu
 CC_x86_64_unknown_linux_musl=musl-gcc \
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
 cargo build --release --locked --target x86_64-unknown-linux-musl
-scripts/package-release.sh --version 0.3.1 --target x86_64-unknown-linux-musl
+scripts/package-release.sh --version 0.4.0 --target x86_64-unknown-linux-musl
 ```
 
 运行测试：
@@ -94,8 +94,8 @@ cargo test --all-targets
 
 ```bash
 docker build \
-    --build-arg STARLING_VERSION=0.3.1 \
-    -t bindoffice/starling:0.3.1 \
+    --build-arg STARLING_VERSION=0.4.0 \
+    -t bindoffice/starling:0.4.0 \
     .
 ```
 

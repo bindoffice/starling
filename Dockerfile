@@ -2,7 +2,7 @@
 
 FROM rust:bookworm AS build
 
-ARG STARLING_VERSION=0.3.1
+ARG STARLING_VERSION=0.4.0
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends pkg-config zlib1g-dev && \
@@ -15,7 +15,7 @@ RUN cargo build --release --locked
 
 FROM debian:bookworm-slim
 
-ARG STARLING_VERSION=0.3.1
+ARG STARLING_VERSION=0.4.0
 
 LABEL org.opencontainers.image.title="Starling" \
       org.opencontainers.image.version="${STARLING_VERSION}" \
