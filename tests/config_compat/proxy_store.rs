@@ -4,7 +4,7 @@ use super::*;
 fn compiles_proxy_store_and_access_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -72,7 +72,7 @@ fn compiles_proxy_store_and_access_inheritance() {
 fn defaults_proxy_store_to_off_and_access_to_0600() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18572; } }\n",
@@ -99,7 +99,7 @@ fn parses_proxy_store_access_like_nginx() {
     ] {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(
             &config_path,
             format!(
@@ -169,7 +169,7 @@ fn rejects_invalid_proxy_store_directives() {
 fn compile_error(source: &str) -> String {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)

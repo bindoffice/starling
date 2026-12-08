@@ -6,7 +6,7 @@ async fn routes_virtual_hosts_and_handles_ranges() {
         r#"
                 worker_processes 1;
                 error_log logs/error.log notice;
-                pid logs/nginx.pid;
+                pid logs/starling.pid;
                 events { worker_connections 64; }
                 http {
                     server {

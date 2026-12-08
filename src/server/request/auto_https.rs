@@ -18,21 +18,22 @@ pub(super) fn automatic_https_action(
     }
     let (path, query) = request.path_and_query();
     if let Some(token) = path.strip_prefix(ACME_CHALLENGE_PREFIX) {
-        let response = if !token.is_empty()
+        if !token.is_empty()
             && !token.contains('/')
             && let Some(key_authorization) = state.auto_https.challenge_response(token)
         {
-            Response::bytes(200, "text/plain", key_authorization)
-        } else {
-            error_response(404)
-        };
-        return Some(DispatchAction::Response(builtin_auto_https_outcome(
-            server,
-            request,
-            response,
-            state,
-            http_error_loggers,
-        )));
+            let response = Response::bytes(200, "text/plain", key_authorization);
+            return Some(DispatchAction::Response(builtin_auto_https_outcome(
+                server,
+                request,
+                response,
+                state,
+                http_error_loggers,
+            )));
+        }
+        // Another ACME client behind the proxy may own this token. Let the
+        // normal location/proxy path handle unknown challenge requests.
+        return None;
     }
     if !settings.redirect_http
         || group.address.port() != settings.http_port

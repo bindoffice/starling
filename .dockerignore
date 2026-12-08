@@ -1,0 +1,10 @@
+.git
+.github
+dist
+logs
+target
+vendor/h2/target
+nginx-release-1.31.9
+nginx-release-1.31.9.tar.gz
+*.log
+*.pid

@@ -39,7 +39,7 @@ fn rejects_invalid_limit_except_configurations() {
     for (source, expected) in cases {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(&config_path, format!("events {{}}\n{source}\n")).unwrap();
         let document = ConfigLoader::new(prefix.clone())
             .load(&config_path)
@@ -58,7 +58,7 @@ fn rejects_invalid_limit_except_configurations() {
 fn compiles_limit_zones_and_inherited_limits() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -143,7 +143,7 @@ fn compiles_limit_zones_and_inherited_limits() {
 fn validates_stub_status_location_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

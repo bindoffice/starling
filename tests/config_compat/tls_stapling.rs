@@ -4,7 +4,7 @@ use super::*;
 fn compiles_stapling_and_resolver_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -58,7 +58,7 @@ fn compiles_stapling_and_resolver_configuration() {
 fn rejects_invalid_stapling_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { server { listen 127.0.0.1:18472 ssl; ssl_stapling on; ssl_stapling_verify on; } }",
@@ -91,7 +91,7 @@ fn rejects_invalid_stapling_configuration() {
 fn preserves_multiple_certificate_and_key_pairs_in_order() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

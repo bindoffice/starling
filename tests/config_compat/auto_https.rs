@@ -4,7 +4,7 @@ use super::*;
 fn automatic_https_is_enabled_by_default_and_configurable() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         "events {}\nhttp { server { listen 8080; server_name example.test; } }\n",
@@ -51,7 +51,7 @@ fn automatic_https_is_enabled_by_default_and_configurable() {
 fn automatic_https_configures_dns01() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -87,7 +87,7 @@ fn automatic_https_configures_dns01() {
 fn automatic_https_dns01_accepts_individual_directives() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -115,7 +115,7 @@ fn automatic_https_dns01_accepts_individual_directives() {
 fn automatic_https_requires_a_dns_hook_for_dns01() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -137,7 +137,7 @@ fn automatic_https_requires_a_dns_hook_for_dns01() {
 fn automatic_https_accepts_production_and_testing_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -177,7 +177,7 @@ fn automatic_https_accepts_production_and_testing_options() {
 fn automatic_https_rejects_matching_http_and_https_ports() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"

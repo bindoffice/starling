@@ -4,7 +4,7 @@ use super::*;
 fn compiles_upstream_buffering_defaults_and_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -128,7 +128,7 @@ fn compiles_upstream_buffering_defaults_and_scope_inheritance() {
 fn uses_nginx_upstream_buffering_defaults() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18580; } }\n",
@@ -172,7 +172,7 @@ fn uses_nginx_upstream_buffering_defaults() {
 fn compiles_ignore_client_abort_scope_and_duplicate_rules() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -289,7 +289,7 @@ fn rejects_invalid_upstream_buffering_directives_like_nginx() {
 fn compile_error(source: &str) -> String {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)

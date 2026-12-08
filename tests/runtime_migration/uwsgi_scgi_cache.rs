@@ -192,7 +192,7 @@ fn background_update_config(gateway: Gateway, port: u16, upstream_port: u16) -> 
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

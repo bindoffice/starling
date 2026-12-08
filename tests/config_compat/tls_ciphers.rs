@@ -4,7 +4,7 @@ use super::*;
 fn compiles_proxy_ssl_upstream_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         prefix.join("passwords.txt"),
         "wrong-password\r\n\r\nclient-secret\r\n",
@@ -76,7 +76,7 @@ fn compiles_proxy_ssl_upstream_configuration() {
 fn compiles_ssl_prefer_server_ciphers_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -142,7 +142,7 @@ fn compiles_ssl_prefer_server_ciphers_with_inheritance() {
 fn compiles_ssl_ciphers_with_scope_inheritance_and_openssl_expressions() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -252,7 +252,7 @@ fn compiles_ssl_ciphers_with_scope_inheritance_and_openssl_expressions() {
 fn accepts_legacy_cipher_names_as_a_warned_supported_subset() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -312,7 +312,7 @@ fn accepts_legacy_cipher_names_as_a_warned_supported_subset() {
 fn rejects_invalid_ssl_cipher_lists() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { ssl_ciphers NOT_A_CIPHER; }",

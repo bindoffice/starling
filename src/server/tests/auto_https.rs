@@ -115,6 +115,45 @@ async fn local_https_adds_redirect_challenge_and_certificate() {
 }
 
 #[tokio::test]
+async fn unknown_acme_challenge_uses_normal_request_handling() {
+    let (prefix, config) = test_config(
+        r#"
+            auto_https_http_port 18088;
+            auto_https_https_port 18449;
+            events {}
+            http {
+                server {
+                    listen 127.0.0.1:18088;
+                    server_name localhost;
+                    location / { return 200 "backend\n"; }
+                }
+            }
+        "#,
+        &[],
+    );
+    let mut prepared = (*config).clone();
+    let auto_https = Arc::new(AutoHttpsState::new(prepared.auto_https.clone()));
+    prepare_auto_https(&mut prepared, &auto_https).unwrap();
+    let prepared = Arc::new(prepared);
+    let state = test_state(&prepared);
+    let group = build_listener_groups(&prepared)
+        .into_iter()
+        .find(|group| group.address.port() == 18088)
+        .unwrap();
+    let response = request_for_group(
+        &prepared,
+        state,
+        group,
+        "GET /.well-known/acme-challenge/backend-token HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    let response = String::from_utf8(response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    assert!(response.ends_with("backend\n"), "{response}");
+    let _ = std::fs::remove_dir_all(prefix);
+}
+
+#[tokio::test]
 async fn automatic_https_off_keeps_plain_http_behavior() {
     let (prefix, config) = test_config(
         r#"

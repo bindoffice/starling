@@ -3,7 +3,7 @@ use super::*;
 fn compile_mail(source: &str) -> starling::config::RuntimeConfig {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)
@@ -17,7 +17,7 @@ fn compile_mail(source: &str) -> starling::config::RuntimeConfig {
 fn mail_error(source: &str) -> String {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)

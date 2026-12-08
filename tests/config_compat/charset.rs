@@ -4,7 +4,7 @@ use super::*;
 fn compiles_charset_configuration_and_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -133,7 +133,7 @@ fn rejects_duplicate_charset_maps_and_missing_conversions() {
 fn compile_error(source: &str) -> String {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)

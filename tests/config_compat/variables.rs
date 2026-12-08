@@ -4,7 +4,7 @@ use super::*;
 fn compiles_map_variables_and_rejects_duplicate_defaults() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -56,7 +56,7 @@ fn compiles_map_variables_and_rejects_duplicate_defaults() {
 fn compiles_geo_networks_and_ranges() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -116,7 +116,7 @@ fn compiles_geo_networks_and_ranges() {
 fn compiles_real_ip_trust_and_header_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -199,7 +199,7 @@ fn compiles_real_ip_trust_and_header_configuration() {
 fn compiles_split_clients_and_rejects_invalid_percentages() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -265,7 +265,7 @@ fn compiles_split_clients_and_rejects_invalid_percentages() {
 fn rejects_unknown_variables_at_configuration_time() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     let location_cases = [
         ("set $copy $missing;", "missing"),
         ("return 200 \"$missing\";", "missing"),
@@ -361,7 +361,7 @@ fn rejects_unknown_variables_at_configuration_time() {
 fn accepts_known_and_forward_declared_variables() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -402,7 +402,7 @@ fn accepts_known_and_forward_declared_variables() {
 fn accepts_literal_variable_syntax_in_static_values() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

@@ -4,7 +4,7 @@ use super::*;
 fn compiles_connection_timeouts_and_keepalive_request_limit() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -73,7 +73,7 @@ fn compiles_connection_timeouts_and_keepalive_request_limit() {
 fn compiles_upstream_keepalive_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

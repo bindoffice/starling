@@ -5,7 +5,7 @@ use std::sync::Arc;
 fn compiles_and_inherits_open_log_file_cache() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -97,7 +97,7 @@ fn compiles_and_inherits_open_log_file_cache() {
 fn accepts_nginx_open_log_file_cache_parameter_order_and_duplicates() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -227,7 +227,7 @@ fn rejects_invalid_open_log_file_cache_parameters() {
 fn config_error(source: &str) -> String {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)

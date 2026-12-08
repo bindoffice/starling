@@ -4,7 +4,7 @@ use super::*;
 fn compiles_http_error_logs_with_nginx_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -80,7 +80,7 @@ fn compiles_http_error_logs_with_nginx_inheritance() {
 fn rejects_invalid_http_error_log_levels_at_each_scope() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for source in [
         "events {} http { error_log logs/http.log nonsense; }\n",
         "events {} http { server { error_log logs/server.log nonsense; } }\n",

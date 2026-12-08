@@ -135,13 +135,13 @@ struct LimitedServer {
 
 impl LimitedServer {
     fn start(directory: TestDirectory, port: u16, config: &str) -> Self {
-        directory.write("conf/nginx.conf", config);
+        directory.write("conf/starling.conf", config);
         let stdout = fs::File::create(directory.path().join("logs/stdout.log")).unwrap();
         let stderr = fs::File::create(directory.path().join("logs/stderr.log")).unwrap();
         let binary = env!("CARGO_BIN_EXE_starling");
         let child = Command::new("sh")
             .arg("-c")
-            .arg("trap '' XFSZ; ulimit -f 8; exec \"$1\" -p \"$2\" -c conf/nginx.conf")
+            .arg("trap '' XFSZ; ulimit -f 8; exec \"$1\" -p \"$2\" -c conf/starling.conf")
             .arg("starling-file-limit")
             .arg(binary)
             .arg(directory.path())
@@ -237,7 +237,7 @@ fn config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{
@@ -272,7 +272,7 @@ fn cache_store_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{
@@ -308,7 +308,7 @@ fn request_body_config(port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

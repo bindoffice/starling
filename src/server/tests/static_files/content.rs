@@ -97,7 +97,7 @@ async fn serves_static_content_and_configuration_directives() {
         r#"
                 worker_processes 1;
                 error_log logs/error.log error;
-                pid logs/nginx.pid;
+                pid logs/starling.pid;
                 events { worker_connections 64; }
                 http {
                     default_type application/octet-stream;

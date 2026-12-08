@@ -4,7 +4,7 @@ use super::*;
 fn compiles_tunnel_pass_and_upstream_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -78,7 +78,7 @@ fn compiles_tunnel_pass_and_upstream_options() {
 fn tunnel_pass_switches_the_content_handler() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -132,7 +132,7 @@ fn tunnel_pass_switches_the_content_handler() {
 fn server_tunnel_pass_is_inherited_and_location_handlers_override_it() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -206,7 +206,7 @@ fn server_tunnel_pass_is_inherited_and_location_handlers_override_it() {
 fn tunnel_next_upstream_off_disables_retries() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -241,7 +241,7 @@ fn tunnel_next_upstream_off_disables_retries() {
 fn compiles_tunnel_pass_inside_if() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -279,7 +279,7 @@ fn compiles_tunnel_pass_inside_if() {
 fn rejects_invalid_tunnel_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { server { listen 127.0.0.1:18083; location / { tunnel_pass one two; } } }",

@@ -261,7 +261,7 @@ fn config(port: u16, old_upstream_port: u16, new_upstream_port: u16, revision: u
             daemon off;
             worker_processes 1;
             worker_shutdown_timeout 500ms;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{

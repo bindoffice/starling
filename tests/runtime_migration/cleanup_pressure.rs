@@ -290,7 +290,7 @@ fn config(port: u16, upstream_port: u16, revision: u64) -> String {
             daemon off;
             worker_processes 1;
             worker_shutdown_timeout 100ms;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

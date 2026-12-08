@@ -4,7 +4,7 @@ use super::*;
 fn compiles_gzip_static_values_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -45,7 +45,7 @@ fn compiles_gzip_static_values_with_scope_inheritance() {
 fn compiles_expires_forms_inheritance_and_validation() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -141,7 +141,7 @@ fn compiles_expires_forms_inheritance_and_validation() {
 fn compiles_if_modified_since_scope_inheritance_and_validation() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

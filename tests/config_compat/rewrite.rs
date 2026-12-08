@@ -5,7 +5,7 @@ use starling::config::LocationMatcher;
 fn compiles_rewrite_logging_flags_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -52,7 +52,7 @@ fn rejects_invalid_rewrite_logging_flags() {
     for argument in ["maybe", "on off"] {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(
             &config_path,
             format!(
@@ -77,7 +77,7 @@ fn rejects_invalid_rewrite_logging_flags() {
 fn matches_nginx_return_code_and_redirect_validation() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -160,7 +160,7 @@ fn matches_nginx_return_code_and_redirect_validation() {
 fn rejects_empty_rewrite_replacement() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18395; location / { rewrite ^ \"\"; } } }\n",
@@ -178,7 +178,7 @@ fn rejects_empty_rewrite_replacement() {
 fn allows_empty_if_to_inherit_proxy_pass_with_uri() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

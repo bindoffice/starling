@@ -4,7 +4,7 @@ use super::*;
 fn compiles_fastcgi_keep_conn_and_catch_stderr_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -72,7 +72,7 @@ fn compiles_fastcgi_keep_conn_and_catch_stderr_inheritance() {
 fn compiles_gateway_response_header_controls_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -177,7 +177,7 @@ fn compiles_gateway_response_header_controls_with_inheritance() {
 fn compiles_proxy_ignore_headers_with_scope_override() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

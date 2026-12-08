@@ -4,7 +4,7 @@ use super::*;
 fn compiles_post_action_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -47,7 +47,7 @@ fn compiles_post_action_inheritance() {
 fn post_action_accepts_http_scope_and_named_locations() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -98,7 +98,7 @@ fn rejects_invalid_or_duplicate_post_action_directives() {
     ] {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(
             &config_path,
             format!("events {{}} http {{ server {{ listen 127.0.0.1:18473; {directive} }} }}"),

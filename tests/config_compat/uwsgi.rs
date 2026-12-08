@@ -4,7 +4,7 @@ use super::*;
 fn compiles_and_inherits_uwsgi_string() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -43,7 +43,7 @@ fn compiles_and_inherits_uwsgi_string() {
 fn rejects_invalid_uwsgi_string_usage() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { uwsgi_string one; uwsgi_string two; }",

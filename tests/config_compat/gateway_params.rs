@@ -10,7 +10,7 @@ fn compiles_fastcgi_passes_params_and_includes() {
          fastcgi_param QUERY_STRING $query_string;\n",
     )
     .unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -104,7 +104,7 @@ fn compiles_uwsgi_and_scgi_passes_params_and_includes() {
          scgi_param REQUEST_URI $request_uri;\n",
     )
     .unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

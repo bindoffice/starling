@@ -4,7 +4,7 @@ use super::*;
 fn compiles_client_certificate_verification_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -92,7 +92,7 @@ fn compiles_client_certificate_verification_with_scope_inheritance() {
 fn rejects_invalid_client_certificate_verification_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { server { listen 127.0.0.1:18470 ssl; ssl_verify_client on; } }",

@@ -4,7 +4,7 @@ use super::*;
 fn compiles_proxy_send_and_read_timeouts_independently() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -65,7 +65,7 @@ fn rejects_invalid_proxy_timeout_arguments() {
     ] {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(
             &config_path,
             format!("events {{}} http {{ server {{ listen 127.0.0.1:18561; {directive} }} }}"),

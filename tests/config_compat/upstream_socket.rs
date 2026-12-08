@@ -4,7 +4,7 @@ use super::*;
 fn compiles_http_proxy_bind_and_socket_options_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -64,7 +64,7 @@ fn compiles_http_proxy_bind_and_socket_options_with_inheritance() {
 fn rejects_invalid_http_proxy_bind_and_socket_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (directive, expected) in [
         (
             "proxy_bind 127.0.0.1 transparent;",
@@ -104,7 +104,7 @@ fn rejects_invalid_http_proxy_bind_and_socket_options() {
 fn compiles_fastcgi_bind_and_socket_options_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -164,7 +164,7 @@ fn compiles_fastcgi_bind_and_socket_options_with_inheritance() {
 fn rejects_invalid_fastcgi_bind_and_socket_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (directive, expected) in [
         (
             "fastcgi_bind 127.0.0.1 transparent;",
@@ -210,7 +210,7 @@ fn rejects_invalid_fastcgi_bind_and_socket_options() {
 fn compiles_uwsgi_and_scgi_bind_and_socket_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

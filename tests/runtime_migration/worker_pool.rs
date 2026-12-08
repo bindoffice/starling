@@ -158,7 +158,7 @@ fn config(port: u16, stream_port: u16, unix_socket: &Path, revision: usize) -> S
         r#"
             daemon off;
             worker_processes {WORKERS};
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

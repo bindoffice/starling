@@ -4,7 +4,7 @@ use super::*;
 fn compiles_gzip_http_version_and_disable_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -69,7 +69,7 @@ fn compiles_gzip_http_version_and_disable_inheritance() {
 fn rejects_invalid_gzip_version_and_disable_rules() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (directive, expected) in [
         (
             "gzip_http_version 2.0;",

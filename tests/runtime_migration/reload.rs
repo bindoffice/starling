@@ -104,7 +104,7 @@ fn version_config(port: u16, version: &str) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

@@ -4,7 +4,7 @@ use super::*;
 fn compiles_memcached_directives_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -96,7 +96,7 @@ fn compiles_memcached_directives_with_inheritance() {
 fn rejects_invalid_memcached_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (directive, expected) in [
         (
             "server { memcached_pass 127.0.0.1:11211; }",

@@ -693,31 +693,31 @@ cargo test --all-targets
 
 ## 运行
 
-默认前缀和配置路径保持 Nginx 习惯：
+默认前缀和配置路径使用 Starling 命名：
 
 ```bash
 sudo ./target/release/starling
 # 等价于：
-sudo ./target/release/starling -p /usr/local/nginx -c conf/nginx.conf
+sudo ./target/release/starling -p /usr/local/starling -c conf/starling.conf
 ```
 
 开发时使用仓库内配置并关闭 daemon：
 
 ```bash
-./target/release/starling -t -p "$PWD" -c conf/nginx.conf
-./target/release/starling -p "$PWD" -c conf/nginx.conf -g 'daemon off;'
+./target/release/starling -t -p "$PWD" -c conf/starling.conf
+./target/release/starling -p "$PWD" -c conf/starling.conf -g 'daemon off;'
 ```
 
 测试配置并输出所有引入文件：
 
 ```bash
-./target/release/starling -T -p "$PWD" -c conf/nginx.conf
+./target/release/starling -T -p "$PWD" -c conf/starling.conf
 ```
 
 向已启动进程发送信号：
 
 ```bash
-./target/release/starling -p "$PWD" -c conf/nginx.conf -s reload
+./target/release/starling -p "$PWD" -c conf/starling.conf -s reload
 ```
 
 ## CI 与发布
@@ -752,7 +752,7 @@ starling-<version>-<target>/
 ```nginx
 worker_processes auto;
 error_log logs/error.log notice;
-pid logs/nginx.pid;
+pid logs/starling.pid;
 
 events {
     worker_connections 4096;

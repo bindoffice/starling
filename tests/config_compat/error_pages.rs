@@ -4,7 +4,7 @@ use super::*;
 fn compiles_recursive_error_pages_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -38,7 +38,7 @@ fn compiles_recursive_error_pages_with_scope_inheritance() {
 fn defaults_recursive_error_pages_to_off_and_rejects_duplicates() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18519; } }\n",
@@ -85,7 +85,7 @@ fn defaults_recursive_error_pages_to_off_and_rejects_duplicates() {
 fn error_page_declarations_replace_inherited_lists_per_scope() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

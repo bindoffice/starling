@@ -19,7 +19,7 @@ fn validates_proxy_redirect_configuration_order_and_duplicates() {
     for (source, expected) in cases {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(&config_path, format!("events {{}}\n{source}\n")).unwrap();
         let document = ConfigLoader::new(prefix.clone())
             .load(&config_path)
@@ -38,7 +38,7 @@ fn validates_proxy_redirect_configuration_order_and_duplicates() {
 fn compiles_redirect_location_controls() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -77,7 +77,7 @@ fn compiles_redirect_location_controls() {
 fn compiles_unix_stream_upstreams() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -127,7 +127,7 @@ fn compiles_unix_stream_upstreams() {
 fn compiles_unix_http_proxy_targets() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -179,7 +179,7 @@ fn compiles_unix_http_proxy_targets() {
 fn resolves_relative_unix_listen_paths_against_the_prefix() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -226,7 +226,7 @@ fn resolves_relative_unix_listen_paths_against_the_prefix() {
 fn rejects_udp_on_unix_stream_listen_sockets() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"

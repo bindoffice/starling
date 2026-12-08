@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn bundled_nginx_configuration_compiles() {
     let prefix = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)
         .expect("load bundled configuration");
@@ -24,7 +24,7 @@ fn include_is_relative_to_the_configuration_file() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf/conf.d")).unwrap();
     fs::write(
-        prefix.join("conf/nginx.conf"),
+        prefix.join("conf/starling.conf"),
         "events {} http { include conf.d/*.conf; }\n",
     )
     .unwrap();
@@ -34,10 +34,10 @@ fn include_is_relative_to_the_configuration_file() {
     )
     .unwrap();
     let document = ConfigLoader::new(prefix.clone())
-        .load(&prefix.join("conf/nginx.conf"))
+        .load(&prefix.join("conf/starling.conf"))
         .expect("load include");
-    let config =
-        compile(document, prefix.clone(), prefix.join("conf/nginx.conf")).expect("compile include");
+    let config = compile(document, prefix.clone(), prefix.join("conf/starling.conf"))
+        .expect("compile include");
     assert_eq!(config.http.unwrap().servers.len(), 1);
     let _ = fs::remove_dir_all(prefix);
 }
@@ -46,7 +46,7 @@ fn include_is_relative_to_the_configuration_file() {
 fn accepts_core_file_and_socket_tuning_directives() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -91,7 +91,7 @@ fn accepts_core_file_and_socket_tuning_directives() {
 fn compiles_worker_shutdown_timeout_and_rejects_invalid_values() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, "worker_shutdown_timeout 1500ms;\nevents {}\n").unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)
@@ -132,14 +132,14 @@ fn reports_unknown_directives_with_a_source_location() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
     fs::write(
-        prefix.join("conf/nginx.conf"),
+        prefix.join("conf/starling.conf"),
         "events {}\nhttp { made_up_directive on; }\n",
     )
     .unwrap();
     let document = ConfigLoader::new(prefix.clone())
-        .load(&prefix.join("conf/nginx.conf"))
+        .load(&prefix.join("conf/starling.conf"))
         .unwrap();
-    let error = compile(document, prefix.clone(), prefix.join("conf/nginx.conf")).unwrap_err();
+    let error = compile(document, prefix.clone(), prefix.join("conf/starling.conf")).unwrap_err();
     assert!(error.message.contains("unknown directive"));
     assert_eq!(
         error.location.as_ref().map(|location| location.line),
@@ -152,7 +152,7 @@ fn reports_unknown_directives_with_a_source_location() {
 fn compiles_multiple_error_logs_and_syslog_targets() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -191,7 +191,7 @@ fn compiles_multiple_error_logs_and_syslog_targets() {
 fn uses_default_error_log_and_rejects_invalid_error_log_targets() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, "events {}\n").unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)
@@ -252,7 +252,7 @@ fn rejects_proxy_pass_uri_in_non_prefix_locations() {
     for (source, expected) in cases {
         let prefix = temp_prefix();
         fs::create_dir_all(prefix.join("conf")).unwrap();
-        let config_path = prefix.join("conf/nginx.conf");
+        let config_path = prefix.join("conf/starling.conf");
         fs::write(&config_path, format!("events {{}}\n{source}\n")).unwrap();
         let document = ConfigLoader::new(prefix.clone())
             .load(&config_path)
@@ -271,7 +271,7 @@ fn rejects_proxy_pass_uri_in_non_prefix_locations() {
 fn compiles_predicate_locations() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { location $arg_debug { return 204; } } }\n",

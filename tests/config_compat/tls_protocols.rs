@@ -4,7 +4,7 @@ use super::*;
 fn compiles_http2_directive_and_listen_option_with_and_without_tls() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -77,7 +77,7 @@ fn compiles_http2_directive_and_listen_option_with_and_without_tls() {
 fn compiles_http2_runtime_limits_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -181,7 +181,7 @@ fn compiles_http2_runtime_limits_with_scope_inheritance() {
 fn accepts_obsolete_http2_directives_without_parsing_their_values() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -243,7 +243,7 @@ fn accepts_obsolete_http2_directives_without_parsing_their_values() {
 fn compiles_ssl_protocols_with_http_and_stream_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -305,7 +305,7 @@ fn compiles_ssl_protocols_with_http_and_stream_inheritance() {
 fn accepts_mixed_legacy_tls_protocols_with_visible_warnings() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -348,7 +348,7 @@ fn accepts_mixed_legacy_tls_protocols_with_visible_warnings() {
 fn rejects_invalid_or_legacy_only_ssl_protocols() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { server { listen 127.0.0.1:18450 ssl; ssl_protocols; } }",
@@ -385,7 +385,7 @@ fn rejects_invalid_or_legacy_only_ssl_protocols() {
 fn compiles_proxy_ssl_protocols_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -451,7 +451,7 @@ fn compiles_proxy_ssl_protocols_with_scope_inheritance() {
 fn rejects_invalid_proxy_ssl_protocols() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { server { listen 127.0.0.1:18456; location / { proxy_pass https://127.0.0.1:19443; proxy_ssl_protocols TLSv9; } } }",

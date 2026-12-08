@@ -181,6 +181,10 @@ When requesting a certificate, Starling:
 HTTP-01 validation responses take precedence over HTTPS redirects, so ACME
 validation requests still return normally even when `redirect=on`.
 
+If a token under `/.well-known/acme-challenge/` does not belong to Starling's
+current order, the request continues through the normal location/proxy path.
+This lets another ACME client behind the proxy complete its validation.
+
 ### HTTP-01 prerequisites
 
 - Domains in `server_name` must be resolvable by the ACME provider.
@@ -671,7 +675,7 @@ http {
 First validate the configuration syntax:
 
 ```sh
-starling -t -c /path/to/nginx.conf
+starling -t -c /path/to/starling.conf
 ```
 
 View the error log:

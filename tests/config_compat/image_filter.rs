@@ -4,7 +4,7 @@ use super::*;
 fn accepts_image_filter_module_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -74,7 +74,7 @@ fn accepts_image_filter_module_configuration() {
 fn child_image_filter_clears_inherited_filter_arguments() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -175,7 +175,7 @@ fn still_rejects_invalid_image_filter_syntax() {
     for (source, expected) in cases {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(&config_path, source).unwrap();
 
         let document = ConfigLoader::new(prefix.clone())

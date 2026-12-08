@@ -4,7 +4,7 @@ use super::*;
 fn compiles_proxy_pass_trailers_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -42,7 +42,7 @@ fn compiles_proxy_pass_trailers_with_scope_inheritance() {
 fn rejects_invalid_proxy_pass_trailers_values() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { proxy_pass_trailers sometimes; }\n",

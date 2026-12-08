@@ -110,7 +110,7 @@ fn cache_and_store_sink_failures_leave_only_temp_residue() {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}

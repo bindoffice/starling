@@ -87,13 +87,30 @@ scripts/package-release.sh --version 0.3.1 --target x86_64-unknown-linux-musl
 cargo test --all-targets
 ```
 
+### Docker 镜像
+
+仓库根目录的 `Dockerfile` 使用 Rust 多阶段构建，生成只包含运行时的 Debian
+精简镜像：
+
+```bash
+docker build \
+    --build-arg STARLING_VERSION=0.3.1 \
+    -t bindoffice/starling:0.3.1 \
+    .
+```
+
+镜像内置 `/usr/local/bin/starling-entrypoint`。挂载
+`/etc/starling/templates/starling.conf` 和 `/etc/starling/templates/conf.d/*.conf`
+后，启动时会用环境变量替换模板中的 `${DOMAIN}` 和 `${ACME_EMAIL}`，再执行
+Starling。自动证书目录应持久化到 `/var/lib/starling/auto_https`。
+
 ### 最小配置
 
 ```bash
 mkdir -p conf
 ```
 
-创建 `conf/nginx.conf`：
+创建 `conf/starling.conf`：
 
 ```nginx
 auto_https off;   # Starling 扩展指令；Nginx 原生无此指令
@@ -114,8 +131,8 @@ http {
 ### 校验并启动
 
 ```bash
-./target/release/starling -t -p "$PWD" -c conf/nginx.conf
-./target/release/starling -p "$PWD" -c conf/nginx.conf -g 'daemon off;'
+./target/release/starling -t -p "$PWD" -c conf/starling.conf
+./target/release/starling -p "$PWD" -c conf/starling.conf -g 'daemon off;'
 ```
 
 另一个终端验证：

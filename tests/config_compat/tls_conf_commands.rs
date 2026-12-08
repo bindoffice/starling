@@ -4,7 +4,7 @@ use super::*;
 fn rejects_proxy_ssl_conf_command_with_an_actionable_error() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for source in [
         r#"
             events {}
@@ -63,7 +63,7 @@ fn rejects_proxy_ssl_conf_command_with_an_actionable_error() {
 fn validates_proxy_ssl_conf_command_argument_count_before_rejecting_it() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { proxy_ssl_conf_command Ciphersuites; }\n",
@@ -86,7 +86,7 @@ fn validates_proxy_ssl_conf_command_argument_count_before_rejecting_it() {
 fn rejects_downstream_ssl_conf_command_with_an_actionable_error() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for source in [
         "events {} http { ssl_conf_command Options -ServerPreference; }",
         "events {} http { server { listen 127.0.0.1:18134; \
@@ -116,7 +116,7 @@ fn rejects_downstream_ssl_conf_command_with_an_actionable_error() {
 fn keeps_inert_compatibility_directives_accepted() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -169,7 +169,7 @@ fn keeps_inert_compatibility_directives_accepted() {
 fn validates_inert_compatibility_directive_arguments() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, directive) in [
         (
             "events {} http { proxy_send_lowat nope; }",
@@ -220,7 +220,7 @@ fn validates_inert_compatibility_directive_arguments() {
 fn warns_about_openssl_only_tls_tuning_directives() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -260,7 +260,7 @@ fn warns_about_openssl_only_tls_tuning_directives() {
 fn validates_openssl_only_tls_tuning_directive_arguments() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { ssl_dhparam; }",

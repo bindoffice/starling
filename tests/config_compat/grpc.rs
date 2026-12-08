@@ -5,7 +5,7 @@ fn compiles_grpc_endpoints_headers_and_runtime_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
     fs::write(prefix.join("client-password.txt"), "secret\n").unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -134,7 +134,7 @@ fn compiles_grpc_endpoints_headers_and_runtime_options() {
 fn grpc_rejects_invalid_scope_duplicates_and_unsupported_tls_commands() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (config_text, message) in [
         (
             "events {} http { server { grpc_pass 127.0.0.1:9000; } }",

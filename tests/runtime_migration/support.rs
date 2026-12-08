@@ -63,14 +63,14 @@ pub(crate) struct RunningServer {
 
 impl RunningServer {
     pub(crate) fn start(directory: TestDirectory, port: u16, config: &str) -> Self {
-        directory.write("conf/nginx.conf", config);
+        directory.write("conf/starling.conf", config);
         let stdout = fs::File::create(directory.path().join("logs/stdout.log")).unwrap();
         let stderr = fs::File::create(directory.path().join("logs/stderr.log")).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_starling"))
             .arg("-p")
             .arg(directory.path())
             .arg("-c")
-            .arg("conf/nginx.conf")
+            .arg("conf/starling.conf")
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr))
@@ -103,7 +103,7 @@ impl RunningServer {
     }
 
     pub(crate) fn write_config(&self, contents: &str) {
-        self.directory.write("conf/nginx.conf", contents);
+        self.directory.write("conf/starling.conf", contents);
     }
 
     pub(crate) fn pid(&self) -> u32 {
@@ -153,7 +153,7 @@ impl RunningServer {
             .arg("-p")
             .arg(self.directory.path())
             .arg("-c")
-            .arg("conf/nginx.conf")
+            .arg("conf/starling.conf")
             .arg("-s")
             .arg("reload")
             .output()

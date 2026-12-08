@@ -271,7 +271,7 @@ fn cache_mirror_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{
@@ -322,7 +322,7 @@ fn error_page_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

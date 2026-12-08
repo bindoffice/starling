@@ -834,31 +834,31 @@ The executable is written to `target/release/starling`.
 
 ## Run
 
-The default prefix and configuration path follow Nginx conventions:
+The default prefix and configuration path use Starling naming:
 
 ```bash
 sudo ./target/release/starling
 # Equivalent to:
-sudo ./target/release/starling -p /usr/local/nginx -c conf/nginx.conf
+sudo ./target/release/starling -p /usr/local/starling -c conf/starling.conf
 ```
 
 During development, use the repository configuration and disable the daemon:
 
 ```bash
-./target/release/starling -t -p "$PWD" -c conf/nginx.conf
-./target/release/starling -p "$PWD" -c conf/nginx.conf -g 'daemon off;'
+./target/release/starling -t -p "$PWD" -c conf/starling.conf
+./target/release/starling -p "$PWD" -c conf/starling.conf -g 'daemon off;'
 ```
 
 Test the configuration and print every included file:
 
 ```bash
-./target/release/starling -T -p "$PWD" -c conf/nginx.conf
+./target/release/starling -T -p "$PWD" -c conf/starling.conf
 ```
 
 Send a signal to a running process:
 
 ```bash
-./target/release/starling -p "$PWD" -c conf/nginx.conf -s reload
+./target/release/starling -p "$PWD" -c conf/starling.conf -s reload
 ```
 
 ## CI and Releases
@@ -895,7 +895,7 @@ Static site, reverse proxy, virtual hosts, and TLS:
 ```nginx
 worker_processes auto;
 error_log logs/error.log notice;
-pid logs/nginx.pid;
+pid logs/starling.pid;
 
 events {
     worker_connections 4096;

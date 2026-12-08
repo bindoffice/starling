@@ -4,7 +4,7 @@ use super::*;
 fn compiles_http_tcp_nodelay_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -43,7 +43,7 @@ fn compiles_http_tcp_nodelay_with_scope_inheritance() {
 fn defaults_http_tcp_nodelay_to_on_and_rejects_invalid_values() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18296; } }\n",

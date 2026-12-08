@@ -44,7 +44,7 @@ async fn reload_during_a_slow_spill_keeps_the_original_temp_root_until_cancel_cl
     };
     let (prefix, config) = test_config(&spill_config("temp-before-reload", upstream, 1000), &[]);
     let state = test_state(&config);
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     let frontend = bind_frontend().await;
     let frontend_address = frontend.local_addr().unwrap();
     let server = spawn_frontend(frontend, &config, state.clone());

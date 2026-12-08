@@ -52,7 +52,7 @@ fn virtual_host_config(port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

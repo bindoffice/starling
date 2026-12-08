@@ -51,7 +51,7 @@ async fn reload_discards_a_completed_old_generation_pool_connection() {
         &[],
     );
     let state = test_state(&config);
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     let old_temp_root = prefix.join("proxy-temp-old");
 
     let first_frontend = bind_frontend().await;

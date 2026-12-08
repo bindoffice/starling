@@ -135,12 +135,12 @@ fn compiles_an_spa_with_api_proxy_and_websocket_upgrade_map() {
 #[test]
 fn compiles_a_production_style_reverse_proxy_and_php_config() {
     let (prefix, config) = compile_site(
-        "nginx.conf",
+        "starling.conf",
         r#"
             user www-data;
             worker_processes auto;
             worker_rlimit_nofile 65535;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log warn;
 
             events {

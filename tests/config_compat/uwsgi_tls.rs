@@ -5,7 +5,7 @@ fn compiles_uwsgi_tls_configuration_and_scheme() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
     fs::write(prefix.join("passwords.txt"), "secret\nsecond\n").unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -111,7 +111,7 @@ fn compiles_uwsgi_tls_configuration_and_scheme() {
 fn rejects_invalid_uwsgi_tls_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     for (source, expected) in [
         (
             "events {} http { uwsgi_ssl_server_name maybe; }",

@@ -8,7 +8,7 @@ const RELOADS: u64 = 64;
 async fn concurrent_snapshots_keep_config_and_generation_atomic_during_reloads() {
     let (prefix, config) = test_config(&source(FIRST_MARKER), &[]);
     let state = test_state(&config);
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     let (pairs_tx, mut pairs_rx) = mpsc::unbounded_channel();
     let (stop_tx, stop_rx) = watch::channel(false);
 

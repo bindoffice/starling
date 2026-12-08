@@ -129,7 +129,7 @@ async fn reset_drops_a_reused_pool_connection_before_reload_opens_a_new_one() {
         &[],
     );
     let state = test_state(&config);
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
 
     let first_frontend = bind_frontend().await;
     let first_address = first_frontend.local_addr().unwrap();

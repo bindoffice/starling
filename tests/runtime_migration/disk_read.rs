@@ -218,7 +218,7 @@ fn static_config(port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}
@@ -242,7 +242,7 @@ fn cache_read_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}
@@ -275,7 +275,7 @@ fn request_body_upload_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}

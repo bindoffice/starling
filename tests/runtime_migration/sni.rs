@@ -46,7 +46,7 @@ fn sni_config(port: u16, certificate: &Path, key: &Path) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

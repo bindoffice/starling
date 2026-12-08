@@ -36,8 +36,8 @@ pub struct Cli {
 impl Default for Cli {
     fn default() -> Self {
         Self {
-            prefix: PathBuf::from("/usr/local/nginx"),
-            config: PathBuf::from("conf/nginx.conf"),
+            prefix: PathBuf::from("/usr/local/starling"),
+            config: PathBuf::from("conf/starling.conf"),
             error_log: None,
             globals: String::new(),
             test: false,
@@ -488,9 +488,9 @@ fn print_help() {
          \t-T            : test configuration, dump it and exit\n\
          \t-q            : suppress non-error messages during configuration testing\n\
          \t-s signal     : send signal to a master process: stop, quit, reload, reopen\n\
-         \t-p prefix     : set prefix path (default: /usr/local/nginx/)\n\
+         \t-p prefix     : set prefix path (default: /usr/local/starling/)\n\
          \t-e filename   : set error log file (default: logs/error.log)\n\
-         \t-c filename   : set configuration file (default: conf/nginx.conf)\n\
+         \t-c filename   : set configuration file (default: conf/starling.conf)\n\
          \t-g directives : set global directives out of configuration file",
         version_summary()
     );
@@ -519,7 +519,7 @@ fn resolve_config_path_from(config: &Path, prefix: &Path, cwd: &Path) -> PathBuf
     if config.is_absolute() {
         return config.to_path_buf();
     }
-    // Keep nginx's prefix-relative default, but let an explicit or fallback
+    // Keep Starling's prefix-relative default, but let an explicit or fallback
     // working-directory path work without requiring -p to match the config.
     if matches!(
         config.components().next(),
@@ -557,13 +557,13 @@ mod tests {
     #[test]
     fn parses_nginx_style_arguments() {
         let cli = parse_cli(
-            ["-t", "-p", "/tmp/nginx", "-c", "custom.conf"]
+            ["-t", "-p", "/tmp/starling", "-c", "custom.conf"]
                 .into_iter()
                 .map(str::to_string),
         )
         .unwrap();
         assert!(cli.test);
-        assert_eq!(cli.prefix, PathBuf::from("/tmp/nginx"));
+        assert_eq!(cli.prefix, PathBuf::from("/tmp/starling"));
         assert_eq!(cli.config, PathBuf::from("custom.conf"));
     }
 
@@ -579,22 +579,22 @@ mod tests {
         fs::create_dir_all(&prefix).unwrap();
         fs::create_dir_all(&cwd).unwrap();
 
-        let cwd_config = cwd.join("nginx.conf");
+        let cwd_config = cwd.join("starling.conf");
         fs::write(&cwd_config, "events {}\n").unwrap();
         assert_eq!(
-            resolve_config_path_from(Path::new("nginx.conf"), &prefix, &cwd),
+            resolve_config_path_from(Path::new("starling.conf"), &prefix, &cwd),
             cwd_config
         );
 
-        let prefix_config = prefix.join("nginx.conf");
+        let prefix_config = prefix.join("starling.conf");
         fs::write(&prefix_config, "events {}\n").unwrap();
         assert_eq!(
-            resolve_config_path_from(Path::new("nginx.conf"), &prefix, &cwd),
+            resolve_config_path_from(Path::new("starling.conf"), &prefix, &cwd),
             prefix_config
         );
         assert_eq!(
-            resolve_config_path_from(Path::new("./nginx.conf"), &prefix, &cwd),
-            cwd.join("./nginx.conf")
+            resolve_config_path_from(Path::new("./starling.conf"), &prefix, &cwd),
+            cwd.join("./starling.conf")
         );
 
         let _ = fs::remove_dir_all(root);
@@ -641,7 +641,7 @@ mod tests {
         ));
         fs::create_dir_all(prefix.join("conf")).unwrap();
         fs::write(
-            prefix.join("conf/nginx.conf"),
+            prefix.join("conf/starling.conf"),
             format!(
                 "daemon off;\n\
                  auto_https off;\n\
@@ -654,7 +654,7 @@ mod tests {
 
         let cli = Cli {
             prefix: prefix.clone(),
-            config: PathBuf::from("conf/nginx.conf"),
+            config: PathBuf::from("conf/starling.conf"),
             quiet: true,
             ..Cli::default()
         };
@@ -665,7 +665,7 @@ mod tests {
         assert!(log.contains("[emerg]"), "{log}");
         assert!(log.contains("startup failed"), "{log}");
         assert!(log.contains("bind()"), "{log}");
-        assert!(!prefix.join("logs/nginx.pid").exists());
+        assert!(!prefix.join("logs/starling.pid").exists());
 
         let _ = fs::remove_dir_all(prefix);
     }
@@ -679,7 +679,7 @@ mod tests {
         ));
         fs::create_dir_all(prefix.join("conf")).unwrap();
         fs::write(
-            prefix.join("conf/nginx.conf"),
+            prefix.join("conf/starling.conf"),
             "daemon off;\n\
              error_log logs/config-error.log notice;\n\
              events {}\n\
@@ -689,7 +689,7 @@ mod tests {
 
         let cli = Cli {
             prefix: prefix.clone(),
-            config: PathBuf::from("conf/nginx.conf"),
+            config: PathBuf::from("conf/starling.conf"),
             quiet: true,
             ..Cli::default()
         };
@@ -713,7 +713,7 @@ mod tests {
         ));
         fs::create_dir_all(prefix.join("conf")).unwrap();
         fs::write(
-            prefix.join("conf/nginx.conf"),
+            prefix.join("conf/starling.conf"),
             "daemon off;\n\
              events {}\n\
              http { broken syntax here }\n",
@@ -722,7 +722,7 @@ mod tests {
 
         let cli = Cli {
             prefix: prefix.clone(),
-            config: PathBuf::from("conf/nginx.conf"),
+            config: PathBuf::from("conf/starling.conf"),
             quiet: true,
             ..Cli::default()
         };

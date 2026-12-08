@@ -4,7 +4,7 @@ use super::*;
 fn compiles_request_body_storage_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -71,7 +71,7 @@ fn compiles_request_body_storage_with_inheritance() {
 fn uses_nginx_request_body_defaults() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18492; } }\n",
@@ -139,7 +139,7 @@ fn rejects_invalid_or_duplicate_request_body_directives() {
     ] {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(
             &config_path,
             format!("events {{}} http {{ {directive} }}\n"),

@@ -98,13 +98,31 @@ Run tests:
 cargo test --all-targets
 ```
 
+### Docker Image
+
+The repository root `Dockerfile` uses a multi-stage Rust build and creates a
+small Debian runtime image:
+
+```bash
+docker build \
+    --build-arg STARLING_VERSION=0.3.1 \
+    -t bindoffice/starling:0.3.1 \
+    .
+```
+
+The image includes `/usr/local/bin/starling-entrypoint`. When
+`/etc/starling/templates/starling.conf` and
+`/etc/starling/templates/conf.d/*.conf` are mounted, the entrypoint renders
+`${DOMAIN}` and `${ACME_EMAIL}` from the environment before starting Starling.
+Persist automatic certificates at `/var/lib/starling/auto_https`.
+
 ### Minimal Configuration
 
 ```bash
 mkdir -p conf
 ```
 
-Create `conf/nginx.conf`:
+Create `conf/starling.conf`:
 
 ```nginx
 auto_https off;   # Starling extension; not a native Nginx directive
@@ -126,8 +144,8 @@ http {
 ### Validate and Start
 
 ```bash
-./target/release/starling -t -p "$PWD" -c conf/nginx.conf
-./target/release/starling -p "$PWD" -c conf/nginx.conf -g 'daemon off;'
+./target/release/starling -t -p "$PWD" -c conf/starling.conf
+./target/release/starling -p "$PWD" -c conf/starling.conf -g 'daemon off;'
 ```
 
 Verify from another terminal:

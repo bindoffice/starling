@@ -89,7 +89,7 @@ pub fn compile(
         master_process: true,
         worker_processes: WorkerProcesses::Count(1),
         worker_shutdown_timeout: None,
-        pid: prefix.join("logs/nginx.pid"),
+        pid: prefix.join("logs/starling.pid"),
         error_logs: Vec::new(),
         working_directory: None,
         worker_connections: 512,

@@ -134,7 +134,7 @@ fn config(port: u16, backend_port: u16) -> String {
             daemon off;
             worker_processes 1;
             worker_shutdown_timeout 250ms;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

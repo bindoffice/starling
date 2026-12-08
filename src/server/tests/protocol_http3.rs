@@ -711,7 +711,7 @@ async fn reload_replaces_quic_server_config_and_closes_removed_endpoint() {
         shutdown_rx,
     ));
 
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     std::fs::write(&config_path, &old_source).unwrap();
     crate::server::run::reload(&state, &config_path, &prefix).await;
     let server_address = state

@@ -4,7 +4,7 @@ use super::*;
 fn compiles_request_header_limits_and_policy_with_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -69,7 +69,7 @@ fn compiles_request_header_limits_and_policy_with_inheritance() {
 fn uses_nginx_request_header_defaults() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         "events {} http { server { listen 127.0.0.1:18483; } }\n",
@@ -128,7 +128,7 @@ fn rejects_invalid_or_misplaced_request_header_directives() {
     ] {
         let prefix = temp_prefix();
         fs::create_dir_all(&prefix).unwrap();
-        let config_path = prefix.join("nginx.conf");
+        let config_path = prefix.join("starling.conf");
         fs::write(
             &config_path,
             format!("events {{}} http {{ {directive} }}\n"),

@@ -294,14 +294,14 @@ trap cleanup EXIT INT TERM
 
 write_config() {
     local prefix="$1"
-    local config="$prefix/nginx.conf"
+    local config="$prefix/starling.conf"
     mkdir -p "$prefix/logs"
     mkdir -p "$prefix/temp/client_body" "$prefix/temp/proxy" "$prefix/temp/fastcgi"
     mkdir -p "$prefix/temp/uwsgi" "$prefix/temp/scgi"
     cat >"$config" <<EOF
 daemon off;
 worker_processes $WORKERS;
-pid logs/nginx.pid;
+pid logs/starling.pid;
 error_log logs/error.log warn;
 events {
     worker_connections 4096;
@@ -377,7 +377,7 @@ start_server() {
     fi
     (
         cd "$SERVER_PREFIX"
-        "${env_command[@]}" "$binary" -p "$SERVER_PREFIX/" -c nginx.conf
+        "${env_command[@]}" "$binary" -p "$SERVER_PREFIX/" -c starling.conf
     ) >"$stdout" 2>"$stderr" &
     SERVER_PID=$!
     wait_for_server "$name" "$SERVER_PREFIX/logs/error.log"

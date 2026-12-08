@@ -130,7 +130,7 @@ fn config(port: u16, fastcgi_port: u16, uwsgi_port: u16, scgi_port: u16) -> Stri
             daemon off;
             worker_processes 1;
             worker_shutdown_timeout 250ms;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log logs/error.log notice;
 
             events {{

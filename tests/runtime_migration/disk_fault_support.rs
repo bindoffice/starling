@@ -48,7 +48,7 @@ impl FaultServer {
             eprintln!("skipping disk fault migration: cc is not available");
             return None;
         }
-        directory.write("conf/nginx.conf", config);
+        directory.write("conf/starling.conf", config);
         directory.write("disk-faults.c", PRELOAD_SOURCE);
         let preload = directory.path().join("disk-faults.so");
         let status = Command::new("cc")
@@ -87,7 +87,7 @@ impl FaultServer {
             .arg("-p")
             .arg(directory.path())
             .arg("-c")
-            .arg("conf/nginx.conf")
+            .arg("conf/starling.conf")
             .env("LD_PRELOAD", preload)
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
@@ -114,7 +114,7 @@ impl FaultServer {
     }
 
     pub(super) fn write_config(&self, contents: &str) {
-        self.directory.write("conf/nginx.conf", contents);
+        self.directory.write("conf/starling.conf", contents);
     }
 
     pub(super) fn assert_running(&mut self) {
@@ -283,7 +283,7 @@ pub(super) fn response_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}
@@ -316,7 +316,7 @@ pub(super) fn cache_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}
@@ -348,7 +348,7 @@ pub(super) fn store_config(port: u16, upstream_port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}
@@ -379,7 +379,7 @@ pub(super) fn request_body_config(port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}
@@ -408,7 +408,7 @@ pub(super) fn dav_config(port: u16) -> String {
         r#"
             daemon off;
             worker_processes 1;
-            pid logs/nginx.pid;
+            pid logs/starling.pid;
             error_log stderr notice;
 
             events {{ worker_connections 128; }}

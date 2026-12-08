@@ -284,7 +284,7 @@ pub(super) fn test_config(source: &str, files: &[(&str, &str)]) -> (PathBuf, Arc
         }
         std::fs::write(path, contents).unwrap();
     }
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     std::fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)
@@ -309,7 +309,7 @@ pub(super) fn test_config_error_with_files(source: &str, files: &[(&str, &str)])
         }
         std::fs::write(path, contents).unwrap();
     }
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     std::fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.clone())
         .load(&config_path)

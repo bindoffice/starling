@@ -169,6 +169,10 @@ http {
 HTTP-01 校验响应优先于 HTTPS 跳转处理，因此即使 `redirect=on`，
 ACME 校验请求仍然可以正常返回。
 
+如果 `/.well-known/acme-challenge/` 下的 token 不属于 Starling 当前订单，
+请求会继续走普通 location/proxy 流程，便于后端运行的其他 ACME 客户端
+完成校验。
+
 ### HTTP-01 前提
 
 - `server_name` 中的域名必须能够被 ACME 服务商解析。
@@ -629,7 +633,7 @@ http {
 首先检查配置语法：
 
 ```sh
-starling -t -c /path/to/nginx.conf
+starling -t -c /path/to/starling.conf
 ```
 
 查看错误日志：

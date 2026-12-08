@@ -28,7 +28,7 @@ async fn reload_during_cache_and_store_streaming_preserves_the_inflight_fill() {
 
     let (prefix, config) = test_config(&source(upstream, 2000), &[]);
     let state = test_state(&config);
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     let request_task = {
         let state = state.clone();
         tokio::spawn(async move {

@@ -4,7 +4,7 @@ use super::*;
 fn compiles_http_listen_socket_options() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -70,7 +70,7 @@ fn compiles_http_listen_socket_options() {
 fn applies_listen_socket_options_to_stream_and_defaults() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -105,7 +105,7 @@ fn applies_listen_socket_options_to_stream_and_defaults() {
 fn expands_ipv4_and_ipv6_listen_port_ranges() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -173,7 +173,7 @@ fn expands_ipv4_and_ipv6_listen_port_ranges() {
 fn compiles_multipath_listener_on_linux() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -306,7 +306,7 @@ fn compile_prefix() -> std::path::PathBuf {
 }
 
 fn compile_error(source: &str, prefix: &std::path::Path) -> String {
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(&config_path, source).unwrap();
     let document = ConfigLoader::new(prefix.to_path_buf())
         .load(&config_path)

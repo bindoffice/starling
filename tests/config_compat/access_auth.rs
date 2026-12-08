@@ -4,7 +4,7 @@ use super::*;
 fn compiles_auth_delay_with_scope_inheritance() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -59,7 +59,7 @@ fn compiles_auth_delay_with_scope_inheritance() {
 fn compiles_limit_except_proxy_and_auth_overrides() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
-    let config_path = prefix.join("conf/nginx.conf");
+    let config_path = prefix.join("conf/starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -136,7 +136,7 @@ fn compiles_limit_except_proxy_and_auth_overrides() {
 fn allows_dynamic_proxy_uri_inside_limit_except() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -172,7 +172,7 @@ fn allows_dynamic_proxy_uri_inside_limit_except() {
 fn compiles_auth_request_and_rejects_invalid_set_arguments() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
@@ -222,7 +222,7 @@ fn compiles_and_inherits_basic_auth_configuration() {
     let prefix = temp_prefix();
     fs::create_dir_all(prefix.join("conf")).unwrap();
     fs::write(prefix.join("conf/htpasswd"), "user:{PLAIN}pass\n").unwrap();
-    let config_path = prefix.join("nginx.conf");
+    let config_path = prefix.join("starling.conf");
     fs::write(
         &config_path,
         r#"
