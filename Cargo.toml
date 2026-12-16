@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [features]
 default = []
+jemalloc = ["dep:tikv-jemallocator"]
 
 [dependencies]
 arc-swap = "1.9"
@@ -56,7 +57,7 @@ x509-parser = "0.18"
 x509-verify = { version = "0.4.10", default-features = false, features = ["k256", "p256", "p384", "p521", "ed25519", "rsa", "sha1", "sha2", "std", "x509"] }
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = "0.7"
+tikv-jemallocator = { version = "0.7", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["full", "test-util"] }
