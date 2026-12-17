@@ -7,9 +7,9 @@ Layer 4 (stream) reverse proxying, and mail proxying. It reads Nginx-style
 configuration directly and preserves `nginx`-style command-line flags, PID
 files, signals, and configuration reload behavior.
 
-> Current version: `0.4.2`, under active development. Starling does not aim to
-> cover every Nginx module; before production use, validate your actual
-> configuration with `-t` and run integration tests.
+Starling is under active development and does not aim to cover every Nginx
+module; before production use, validate your actual configuration with `-t`
+and run integration tests.
 
 The goal is not to reimplement the interface verbatim, but to build a
 maintainable, verifiable server core on the Rust/Tokio async runtime that is
@@ -89,7 +89,7 @@ sudo apt-get install musl-tools  # Debian/Ubuntu
 CC_x86_64_unknown_linux_musl=musl-gcc \
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
 cargo build --release --locked --target x86_64-unknown-linux-musl
-scripts/package-release.sh --version 0.4.2 --target x86_64-unknown-linux-musl
+scripts/package-release.sh --version "$VERSION" --target x86_64-unknown-linux-musl
 ```
 
 Run tests:
@@ -105,8 +105,8 @@ small Debian runtime image:
 
 ```bash
 docker build \
-    --build-arg STARLING_VERSION=0.4.2 \
-    -t bindoffice/starling:0.4.2 \
+    --build-arg STARLING_VERSION="$VERSION" \
+    -t "bindoffice/starling:$VERSION" \
     .
 ```
 
