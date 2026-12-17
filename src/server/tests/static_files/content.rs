@@ -251,12 +251,46 @@ async fn serves_uppercase_extensions_with_configured_and_builtin_mime_types() {
         &[
             ("html/PAGE.HTML", "html\n"),
             ("html/FILE.MIXED", "configured\n"),
+            ("html/PHOTO.WEBP", "webp\n"),
         ],
     );
     for (uri, content_type) in [
         ("/PAGE.HTML", "text/html"),
         ("/FILE.MIXED", "application/x-configured"),
+        ("/PHOTO.WEBP", "image/webp"),
     ] {
+        let response = request_body(
+            &config,
+            &format!("GET {uri} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(
+            response.contains(&format!("Content-Type: {content_type}\r\n")),
+            "{response}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(prefix);
+}
+
+#[tokio::test]
+async fn serves_default_mime_types_when_mime_types_file_is_missing() {
+    let (prefix, config) = test_config(
+        r#"
+                worker_processes 1;
+                events { worker_connections 64; }
+                http {
+                    include mime.types;
+                    default_type application/octet-stream;
+                    server {
+                        listen 127.0.0.1:18146;
+                        root html;
+                        location / { }
+                    }
+                }
+            "#,
+        &[("html/photo.webp", "webp\n"), ("html/track.mp3", "mp3\n")],
+    );
+    for (uri, content_type) in [("/photo.webp", "image/webp"), ("/track.mp3", "audio/mpeg")] {
         let response = request_body(
             &config,
             &format!("GET {uri} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),

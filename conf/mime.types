@@ -25,5 +25,6 @@ types {
     video/mp4                            mp4;
     video/webm                           webm;
     video/mpeg                           mpeg mpg;
+    video/x-flv                          flv;
 }
 

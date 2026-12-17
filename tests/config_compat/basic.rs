@@ -43,6 +43,95 @@ fn include_is_relative_to_the_configuration_file() {
 }
 
 #[test]
+fn missing_mime_types_include_uses_builtin_defaults() {
+    let prefix = temp_prefix();
+    fs::create_dir_all(prefix.join("conf")).unwrap();
+    let config_path = prefix.join("conf/starling.conf");
+    fs::write(
+        &config_path,
+        r#"
+            events {}
+            http {
+                include mime.types;
+                server { listen 127.0.0.1:18091; location / { return 204; } }
+            }
+        "#,
+    )
+    .unwrap();
+    let document = ConfigLoader::new(prefix.clone())
+        .load(&config_path)
+        .expect("missing mime.types should use embedded defaults");
+    let config =
+        compile(document, prefix.clone(), config_path).expect("compile with mime fallback");
+    let http = config.http.expect("http context");
+    assert_eq!(
+        http.mime_types.get("html").map(String::as_str),
+        Some("text/html")
+    );
+    assert_eq!(
+        http.mime_types.get("webp").map(String::as_str),
+        Some("image/webp")
+    );
+    assert_eq!(
+        http.mime_types.get("mjs").map(String::as_str),
+        Some("application/javascript")
+    );
+    assert_eq!(
+        http.mime_types.get("flv").map(String::as_str),
+        Some("video/x-flv")
+    );
+    let _ = fs::remove_dir_all(prefix);
+}
+
+#[test]
+fn existing_mime_types_file_takes_precedence_over_builtin_defaults() {
+    let prefix = temp_prefix();
+    fs::create_dir_all(prefix.join("conf")).unwrap();
+    fs::write(
+        prefix.join("conf/mime.types"),
+        "types { application/x-custom html; }\n",
+    )
+    .unwrap();
+    let config_path = prefix.join("conf/starling.conf");
+    fs::write(
+        &config_path,
+        r#"
+            events {}
+            http {
+                include mime.types;
+                server { listen 127.0.0.1:18092; location / { return 204; } }
+            }
+        "#,
+    )
+    .unwrap();
+    let document = ConfigLoader::new(prefix.clone())
+        .load(&config_path)
+        .expect("load custom mime.types");
+    let config = compile(document, prefix.clone(), config_path).expect("compile custom mime.types");
+    let http = config.http.expect("http context");
+    assert_eq!(
+        http.mime_types.get("html").map(String::as_str),
+        Some("application/x-custom")
+    );
+    assert!(!http.mime_types.contains_key("css"));
+    let _ = fs::remove_dir_all(prefix);
+}
+
+#[test]
+fn unrelated_missing_include_still_fails() {
+    let prefix = temp_prefix();
+    fs::create_dir_all(prefix.join("conf")).unwrap();
+    let config_path = prefix.join("conf/starling.conf");
+    fs::write(&config_path, "events {} http { include missing.types; }\n").unwrap();
+    let error = match ConfigLoader::new(prefix.clone()).load(&config_path) {
+        Ok(_) => panic!("missing unrelated include should fail"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("missing.types"), "{error}");
+    let _ = fs::remove_dir_all(prefix);
+}
+
+#[test]
 fn accepts_core_file_and_socket_tuning_directives() {
     let prefix = temp_prefix();
     fs::create_dir_all(&prefix).unwrap();

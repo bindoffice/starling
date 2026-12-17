@@ -205,45 +205,23 @@ pub(in crate::server) fn content_type(path: &Path, context: &EffectiveConfig) ->
     path.extension()
         .and_then(|extension| extension.to_str())
         .and_then(|extension| {
-            if let Some(mime) = context.mime_types.get(extension) {
+            let lowercase = extension
+                .bytes()
+                .any(|byte| byte.is_ascii_uppercase())
+                .then(|| extension.to_ascii_lowercase());
+            let configured = context.mime_types.get(extension).or_else(|| {
+                lowercase
+                    .as_deref()
+                    .and_then(|extension| context.mime_types.get(extension))
+            });
+            if let Some(mime) = configured {
                 return Some(mime.clone());
             }
-            if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                let lowercase = extension.to_ascii_lowercase();
-                if let Some(mime) = context.mime_types.get(&lowercase) {
-                    return Some(mime.clone());
-                }
-            }
-            HTTP_MIME_TYPES
-                .iter()
-                .find(|(existing, _)| existing.eq_ignore_ascii_case(extension))
-                .map(|(_, mime)| (*mime).to_string())
+            crate::config::lookup_default_mime_type(lowercase.as_deref().unwrap_or(extension))
+                .map(str::to_string)
         })
         .unwrap_or_else(|| context.default_type.clone())
 }
-
-pub(in crate::server) const HTTP_MIME_TYPES: &[(&str, &str)] = &[
-    ("html", "text/html"),
-    ("htm", "text/html"),
-    ("shtml", "text/html"),
-    ("css", "text/css"),
-    ("xml", "text/xml"),
-    ("gif", "image/gif"),
-    ("jpeg", "image/jpeg"),
-    ("jpg", "image/jpeg"),
-    ("js", "application/javascript"),
-    ("json", "application/json"),
-    ("png", "image/png"),
-    ("svg", "image/svg+xml"),
-    ("ico", "image/x-icon"),
-    ("txt", "text/plain"),
-    ("pdf", "application/pdf"),
-    ("wasm", "application/wasm"),
-    ("woff", "font/woff"),
-    ("woff2", "font/woff2"),
-    ("flv", "video/x-flv"),
-    ("mp4", "video/mp4"),
-];
 
 pub(in crate::server) enum TryFilesResult {
     Found { uri: String, is_dir: bool },

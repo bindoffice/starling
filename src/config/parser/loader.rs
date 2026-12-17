@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::config::DEFAULT_MIME_TYPES_SOURCE;
 use crate::config::ast::{ConfigDocument, Directive};
 use crate::error::{ConfigError, ConfigResult};
 
@@ -126,6 +127,17 @@ impl ConfigLoader {
                     continue;
                 }
                 for path in paths {
+                    if is_default_mime_types_path(&path) {
+                        match fs::metadata(&path) {
+                            Ok(_) => {}
+                            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                                let mut included = self.load_builtin_mime_types()?;
+                                expanded.append(&mut included);
+                                continue;
+                            }
+                            Err(err) => return Err(ConfigError::io(&path, err)),
+                        }
+                    }
                     let mut included = self.load_file(&path)?;
                     expanded.append(&mut included);
                 }
@@ -137,6 +149,19 @@ impl ConfigLoader {
         *directives = expanded;
         Ok(())
     }
+
+    fn load_builtin_mime_types(&mut self) -> ConfigResult<Vec<Directive>> {
+        let path = PathBuf::from("<built-in mime.types>");
+        let tokens = lex(DEFAULT_MIME_TYPES_SOURCE, &path)?;
+        let mut parser = Parser::new(tokens, path);
+        let mut directives = parser.parse_directives(false)?;
+        self.expand_includes(&mut directives)?;
+        Ok(directives)
+    }
+}
+
+fn is_default_mime_types_path(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "mime.types")
 }
 
 fn expand_glob(pattern: &str) -> ConfigResult<Vec<PathBuf>> {
