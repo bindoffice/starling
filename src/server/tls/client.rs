@@ -165,25 +165,13 @@ pub(in crate::server) fn build_client_tls_config(
             )
         })?;
     let builder = if verify {
-        let certificate_path = trusted_certificate
-            .map(Path::to_path_buf)
-            .or_else(|| {
-                [
-                    "/etc/ssl/certs/ca-certificates.crt",
-                    "/etc/pki/tls/certs/ca-bundle.crt",
-                    "/etc/ssl/cert.pem",
-                ]
-                .into_iter()
-                .map(PathBuf::from)
-                .find(|path| path.exists())
-            })
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "proxy_ssl_verify requires a trusted certificate bundle",
-                )
-            })?;
-        let roots = load_root_certificates(&certificate_path)?;
+        let roots = if let Some(certificate_path) = trusted_certificate {
+            load_root_certificates(certificate_path)?
+        } else if let Some(certificate_path) = default_ca_bundle_path() {
+            load_root_certificates(&certificate_path)?
+        } else {
+            bundled_root_certificates()
+        };
         let mut verifier_builder =
             tokio_rustls::rustls::client::WebPkiServerVerifier::builder_with_provider(
                 Arc::new(roots),
@@ -197,10 +185,7 @@ pub(in crate::server) fn build_client_tls_config(
         let verifier = verifier_builder.build().map_err(|err| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!(
-                    "cannot configure proxy server certificate verification from {}: {err}",
-                    certificate_path.display()
-                ),
+                format!("cannot configure proxy server certificate verification: {err}"),
             )
         })?;
         builder
@@ -246,6 +231,23 @@ pub(in crate::server) fn build_client_tls_config(
         config.resumption = tokio_rustls::rustls::client::Resumption::disabled();
     }
     Ok(Arc::new(config))
+}
+
+fn default_ca_bundle_path() -> Option<PathBuf> {
+    [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|path| path.exists())
+}
+
+fn bundled_root_certificates() -> tokio_rustls::rustls::RootCertStore {
+    let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    roots
 }
 
 pub(in crate::server) enum HttpTlsAcceptError<S> {
@@ -388,5 +390,12 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    #[test]
+    fn bundled_roots_are_available_without_an_os_ca_bundle() {
+        let roots = bundled_root_certificates();
+        assert!(!roots.is_empty());
+        assert_eq!(roots.len(), webpki_roots::TLS_SERVER_ROOTS.len());
     }
 }
