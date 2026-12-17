@@ -446,8 +446,7 @@ pub(in crate::server) fn resolve_upstream_config(
             .as_ref()
             .map(|(host, port)| (Arc::clone(host), *port))
             .or_else(|| {
-                parse_upstream_address(&server.address)
-                    .map(|(host, port)| (Arc::from(host), port))
+                parse_upstream_address(&server.address).map(|(host, port)| (Arc::from(host), port))
             });
         return parsed
             .map(|(host, port)| {
