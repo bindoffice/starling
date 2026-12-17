@@ -53,9 +53,8 @@ async fn enforces_http_client_certificate_verification() {
         roots.add(certificate.unwrap()).unwrap();
     }
     let client_config = |with_certificate: bool| {
-        let builder =
-            ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS12])
-                .with_root_certificates(roots.clone());
+        let builder = tls_client_builder(&[&tokio_rustls::rustls::version::TLS12])
+            .with_root_certificates(roots.clone());
         if with_certificate {
             let mut certificate_reader =
                 StdBufReader::new(File::open(&client_certificate).unwrap());
@@ -178,10 +177,9 @@ async fn accepts_optional_no_ca_client_certificates() {
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let client_config =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS12])
-            .with_root_certificates(roots.clone())
-            .with_no_client_auth();
+    let client_config = tls_client_builder(&[&tokio_rustls::rustls::version::TLS12])
+        .with_root_certificates(roots.clone())
+        .with_no_client_auth();
 
     let no_client_config = server_config.clone();
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
@@ -200,11 +198,10 @@ async fn accepts_optional_no_ca_client_certificates() {
     let client_private_key = rustls_pemfile::private_key(&mut client_key_reader)
         .unwrap()
         .unwrap();
-    let client_config =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS12])
-            .with_root_certificates(roots)
-            .with_client_auth_cert(client_certificates, client_private_key)
-            .unwrap();
+    let client_config = tls_client_builder(&[&tokio_rustls::rustls::version::TLS12])
+        .with_root_certificates(roots)
+        .with_client_auth_cert(client_certificates, client_private_key)
+        .unwrap();
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
     let server = tokio::spawn(async move {
         let stream = accept_http_tls(server_io, server_config).await.unwrap();

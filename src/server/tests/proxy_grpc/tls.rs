@@ -26,10 +26,9 @@ async fn proxies_grpcs_over_tls_with_h2_alpn() {
         tls12: true,
         tls13: true,
     });
-    let mut server_config =
-        tokio_rustls::rustls::ServerConfig::builder_with_protocol_versions(&versions)
-            .with_no_client_auth()
-            .with_cert_resolver(resolver);
+    let mut server_config = tls_server_builder(&versions)
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
     server_config.alpn_protocols = vec![b"h2".to_vec()];
     let acceptor = TlsAcceptor::from(Arc::new(server_config));
 

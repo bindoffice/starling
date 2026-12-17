@@ -135,11 +135,10 @@ async fn validates_client_certificate_ocsp_status_during_accept() {
     let client_private_key = rustls_pemfile::private_key(&mut client_key_reader)
         .unwrap()
         .unwrap();
-    let client_config =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS12])
-            .with_root_certificates(roots)
-            .with_client_auth_cert(client_certificates, client_private_key)
-            .unwrap();
+    let client_config = tls_client_builder(&[&tokio_rustls::rustls::version::TLS12])
+        .with_root_certificates(roots)
+        .with_client_auth_cert(client_certificates, client_private_key)
+        .unwrap();
     let connector = TlsConnector::from(Arc::new(client_config));
     let domain = TlsServerName::try_from("localhost").unwrap();
     let _client = connector.connect(domain, client_io).await.unwrap();

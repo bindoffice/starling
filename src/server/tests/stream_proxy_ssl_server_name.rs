@@ -17,10 +17,9 @@ async fn omits_upstream_sni_by_default() {
         stapling: None,
     });
     let versions = rustls_protocol_versions(TlsProtocols::default());
-    let server_config =
-        tokio_rustls::rustls::ServerConfig::builder_with_protocol_versions(&versions)
-            .with_no_client_auth()
-            .with_cert_resolver(resolver);
+    let server_config = tls_server_builder(&versions)
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
 
     let backend = match TcpListener::bind("127.0.0.1:0").await {
         Ok(backend) => backend,

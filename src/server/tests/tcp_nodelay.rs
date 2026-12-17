@@ -141,7 +141,7 @@ async fn preserves_tls_nodelay_enabled_by_the_default_server() {
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let client_config = ClientConfig::builder()
+    let client_config = tls_client_builder(tokio_rustls::rustls::DEFAULT_VERSIONS)
         .with_root_certificates(roots)
         .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(client_config));

@@ -508,7 +508,7 @@ impl UpstreamKeepalivePool {
                 let Some(mut connection) = candidate else {
                     break;
                 };
-                if !(skip_fresh_probe && fresh_http1) && !connection.idle_is_open() {
+                if !(connection.idle_is_open() || skip_fresh_probe && fresh_http1) {
                     continue;
                 }
                 return Some(connection);

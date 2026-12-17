@@ -271,10 +271,9 @@ async fn local_certificate_completes_tls_handshake_with_sni() {
     for certificate in rustls_pemfile::certs(&mut reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let client_config =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let client_config = tls_client_builder(&[&tokio_rustls::rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(client_config));
     let domain = TlsServerName::try_from("localhost").unwrap();
     let mut client = connector.connect(domain, client_io).await.unwrap();

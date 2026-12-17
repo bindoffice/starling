@@ -116,7 +116,7 @@ fn serve_spill(listener: TcpListener, started: mpsc::Sender<()>) -> io::Result<b
 fn wait_for_files(root: &std::path::Path, present: bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if !files_under(root).is_empty() == present {
+        if files_under(root).is_empty() != present {
             return;
         }
         assert!(

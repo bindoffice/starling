@@ -70,10 +70,9 @@ async fn negotiates_suwsgi_tls_and_exchanges_a_packet() {
         stapling: None,
     });
     let versions = rustls_protocol_versions(TlsProtocols::default());
-    let server_config =
-        tokio_rustls::rustls::ServerConfig::builder_with_protocol_versions(&versions)
-            .with_no_client_auth()
-            .with_cert_resolver(resolver);
+    let server_config = tls_server_builder(&versions)
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
     let acceptor = TlsAcceptor::from(Arc::new(server_config));
 
     let (prefix, config) = test_config(

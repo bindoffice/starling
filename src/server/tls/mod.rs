@@ -375,7 +375,7 @@ pub(super) fn tls_crypto_provider(
         TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
     };
 
-    let mut provider = tokio_rustls::rustls::crypto::ring::default_provider();
+    let mut provider = ring_crypto_provider();
     provider.cipher_suites = vec![
         TLS13_AES_128_GCM_SHA256,
         TLS13_AES_256_GCM_SHA384,
@@ -385,6 +385,11 @@ pub(super) fn tls_crypto_provider(
         .cipher_suites
         .extend(ciphers.suites.iter().copied().map(tls12_cipher_suite));
     provider
+}
+
+#[allow(deprecated)]
+pub(super) fn ring_crypto_provider() -> tokio_rustls::rustls::crypto::CryptoProvider {
+    tokio_rustls::rustls::crypto::ring::default_provider()
 }
 
 pub(super) fn tls12_cipher_suite(

@@ -280,13 +280,20 @@ fn client_config(config: &Config) -> Result<quinn::ClientConfig, String> {
             config.certificate_authority.display()
         ));
     }
-    let mut crypto = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+    let mut crypto = ClientConfig::builder_with_provider(Arc::new(ring_crypto_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| error.to_string())?
         .with_root_certificates(roots)
         .with_no_client_auth();
     crypto.alpn_protocols = vec![b"h3".to_vec()];
     Ok(quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(crypto).map_err(|error| error.to_string())?,
     )))
+}
+
+#[allow(deprecated)]
+fn ring_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 async fn connect(

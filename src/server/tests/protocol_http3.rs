@@ -72,10 +72,9 @@ async fn serves_http3_get_and_streams_request_body() {
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let mut client_crypto =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut client_crypto = tls_client_builder(&[&tokio_rustls::rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"h3".to_vec()];
     let client_config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto).unwrap(),
@@ -322,10 +321,9 @@ async fn forwards_http3_request_trailers_and_sends_informational_responses() {
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let mut client_crypto =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut client_crypto = tls_client_builder(&[&tokio_rustls::rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"h3".to_vec()];
     let client_config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto).unwrap(),
@@ -497,11 +495,10 @@ async fn exposes_http3_client_certificate_and_enforces_online_ocsp() {
     }
     let client_certificates = crate::server::tls::load_certificates(&client_certificate).unwrap();
     let client_private_key = crate::server::tls::load_private_key(&client_key, &[]).unwrap();
-    let mut client_crypto =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
-            .with_root_certificates(roots)
-            .with_client_auth_cert(client_certificates, client_private_key)
-            .unwrap();
+    let mut client_crypto = tls_client_builder(&[&tokio_rustls::rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_client_auth_cert(client_certificates, client_private_key)
+        .unwrap();
     client_crypto.alpn_protocols = vec![b"h3".to_vec()];
     let client_config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto).unwrap(),
@@ -846,10 +843,9 @@ async fn http3_handshake(server_address: SocketAddr, ca_certificate: &Path) -> R
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let mut client_crypto =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut client_crypto = tls_client_builder(&[&tokio_rustls::rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"h3".to_vec()];
     let client_config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto).unwrap(),

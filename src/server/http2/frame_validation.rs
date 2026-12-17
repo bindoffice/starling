@@ -52,8 +52,8 @@ impl HeaderFrame {
             padded,
             pad_length: (!padded).then_some(0),
             header_remaining: (prefix_remaining == 0).then_some(length),
-            end_headers: kind == FRAME_HEADERS && flags & FLAG_END_HEADERS != 0
-                || kind == FRAME_CONTINUATION && flags & FLAG_END_HEADERS != 0,
+            end_headers: (kind == FRAME_HEADERS || kind == FRAME_CONTINUATION)
+                && flags & FLAG_END_HEADERS != 0,
         }
     }
 }

@@ -11,6 +11,11 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use super::support::{RunningServer, TestDirectory, assert_status, reserve_port};
 
+#[allow(deprecated)]
+fn ring_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 #[test]
 #[ignore = "requires local TCP bind; run with --ignored"]
 fn loads_nginx_style_tls_config_and_reloads_https() {
@@ -88,7 +93,9 @@ fn tls_get(port: u16, target: &str, ca_certificate: &Path) -> String {
             .add(certificate.expect("parse test CA"))
             .expect("add test CA");
     }
-    let config = ClientConfig::builder()
+    let config = ClientConfig::builder_with_provider(Arc::new(ring_crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
     let connection = ClientConnection::new(

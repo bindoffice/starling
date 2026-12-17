@@ -117,7 +117,7 @@ pub(in crate::server) fn invalid_h2_request_headers(parts: &http::request::Parts
     let Some(path) = uri.path_and_query().map(http::uri::PathAndQuery::as_str) else {
         return true;
     };
-    if !path.starts_with('/') && !(parts.method == http::Method::OPTIONS && path == "*") {
+    if !(path.starts_with('/') || parts.method == http::Method::OPTIONS && path == "*") {
         return true;
     }
 

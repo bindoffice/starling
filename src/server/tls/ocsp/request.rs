@@ -377,10 +377,14 @@ mod tests {
             crate::server::tls::load_certificates(&fixture.join("test.crt")).unwrap();
         let key = crate::server::tls::load_private_key(&fixture.join("test.key"), &[]).unwrap();
         let server_config = Arc::new(
-            ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(certificates, key)
-                .unwrap(),
+            ServerConfig::builder_with_provider(Arc::new(crate::server::tls::tls_crypto_provider(
+                &TlsCipherConfig::default(),
+            )))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certificates, key)
+            .unwrap(),
         );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

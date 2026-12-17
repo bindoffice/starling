@@ -119,7 +119,7 @@ pub(in crate::server) fn load_private_key(
 pub(in crate::server) fn install_crypto_provider() {
     static INSTALL_PROVIDER: OnceLock<()> = OnceLock::new();
     INSTALL_PROVIDER.get_or_init(|| {
-        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let _ = ring_crypto_provider().install_default();
     });
 }
 

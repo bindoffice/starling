@@ -56,10 +56,9 @@ async fn selects_http_tls_configuration_by_sni() {
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let client_config =
-        ClientConfig::builder_with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let client_config = tls_client_builder(&[&tokio_rustls::rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(client_config));
     let domain = TlsServerName::try_from("localhost").unwrap();
     let mut client = connector.connect(domain, client_io).await.unwrap();
@@ -144,7 +143,7 @@ async fn negotiates_http2_with_alpn_and_serves_request() {
     for certificate in rustls_pemfile::certs(&mut certificate_reader) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let mut client_config = ClientConfig::builder()
+    let mut client_config = tls_client_builder(tokio_rustls::rustls::DEFAULT_VERSIONS)
         .with_root_certificates(roots)
         .with_no_client_auth();
     client_config.alpn_protocols = vec![b"h2".to_vec()];

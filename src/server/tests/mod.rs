@@ -10,6 +10,29 @@ use crate::config::{ConfigLoader, LeastTimeConfig, LeastTimeMode, UpstreamMethod
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn tls_client_builder(
+    versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion],
+) -> tokio_rustls::rustls::ConfigBuilder<ClientConfig, tokio_rustls::rustls::WantsVerifier> {
+    ClientConfig::builder_with_provider(Arc::new(tls_crypto_provider(
+        &crate::config::TlsCipherConfig::default(),
+    )))
+    .with_protocol_versions(versions)
+    .unwrap()
+}
+
+fn tls_server_builder(
+    versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion],
+) -> tokio_rustls::rustls::ConfigBuilder<
+    tokio_rustls::rustls::ServerConfig,
+    tokio_rustls::rustls::WantsVerifier,
+> {
+    tokio_rustls::rustls::ServerConfig::builder_with_provider(Arc::new(tls_crypto_provider(
+        &crate::config::TlsCipherConfig::default(),
+    )))
+    .with_protocol_versions(versions)
+    .unwrap()
+}
+
 mod accel;
 mod accel_buffering;
 mod access;

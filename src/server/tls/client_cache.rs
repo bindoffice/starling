@@ -131,9 +131,11 @@ mod tests {
         let certificates = load_certificates(&fixture.join("test.crt")).unwrap();
         let private_key = load_private_key(&fixture.join("test.key"), &[]).unwrap();
         let server_config = Arc::new(
-            tokio_rustls::rustls::ServerConfig::builder_with_protocol_versions(&[
-                &tokio_rustls::rustls::version::TLS12,
-            ])
+            tokio_rustls::rustls::ServerConfig::builder_with_provider(Arc::new(
+                tls_crypto_provider(&ciphers),
+            ))
+            .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS12])
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(certificates, private_key)
             .unwrap(),

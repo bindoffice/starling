@@ -239,7 +239,7 @@ pub(super) async fn read_to_end_within(stream: &mut TcpStream, limit: Duration) 
 
 pub(super) async fn wait_for_generated_temp_file(root: &Path, present: bool) {
     for _ in 0..200 {
-        if !temp_files(root).is_empty() == present {
+        if temp_files(root).is_empty() != present {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;

@@ -9,6 +9,11 @@ use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
 };
 
+#[allow(deprecated)]
+fn ring_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 pub(crate) fn tls_request_unverified(
     port: u16,
     server_name: &str,
@@ -17,13 +22,12 @@ pub(crate) fn tls_request_unverified(
     extra_headers: &[(&str, &str)],
     body: &[u8],
 ) -> String {
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AcceptAnyServerCertificate))
-            .with_no_client_auth();
+    let config = ClientConfig::builder_with_provider(Arc::new(ring_crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AcceptAnyServerCertificate))
+        .with_no_client_auth();
     let connection = ClientConnection::new(
         Arc::new(config),
         ServerName::try_from(server_name.to_owned()).expect("TLS server name"),
@@ -104,7 +108,7 @@ impl ServerCertVerifier for AcceptAnyServerCertificate {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        ring_crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
