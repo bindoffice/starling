@@ -349,6 +349,14 @@ cargo test --all-targets
 scripts/bench-compare.sh   # 性能对照，可选
 ```
 
+启用提交前 CI 检查：
+
+```bash
+git config core.hooksPath .githooks
+```
+
+启用后，每次提交都会运行 `scripts/ci.sh`，任一检查失败都会阻止提交。
+
 ## 许可证
 
 Starling 使用 Apache License 2.0 授权，完整条款见 [LICENSE](LICENSE)。

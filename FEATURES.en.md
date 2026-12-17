@@ -868,6 +868,13 @@ release build in sequence. The GitHub Actions `ci.yml` workflow runs the same
 checks on pushes to `main`, pull requests, and manual dispatches, and also
 validates release archive generation.
 
+Enable the local `pre-commit` hook with the following command to run
+`scripts/ci.sh` before every commit and block commits when any check fails:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 `scripts/package-release.sh` creates a release archive with this layout:
 
 ```text

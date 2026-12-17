@@ -726,6 +726,13 @@ sudo ./target/release/starling -p /usr/local/starling -c conf/starling.conf
 GitHub Actions 的 `ci.yml` 在 push 到 `main`、Pull Request 和手动触发时执行
 相同检查，并额外验证发布包生成。
 
+可通过以下命令启用本地 `pre-commit` hook，使每次提交前执行
+`scripts/ci.sh`，检查失败时阻止提交：
+
+```bash
+git config core.hooksPath .githooks
+```
+
 `scripts/package-release.sh` 可生成如下结构的发布包：
 
 ```text

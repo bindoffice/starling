@@ -389,6 +389,15 @@ cargo test --all-targets
 scripts/bench-compare.sh   # optional performance comparison
 ```
 
+Enable the pre-commit CI checks:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Once enabled, every commit runs `scripts/ci.sh` and is blocked if any check
+fails.
+
 ## License
 
 Starling is licensed under the Apache License 2.0. See [LICENSE](LICENSE) for
